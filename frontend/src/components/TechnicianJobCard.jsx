@@ -4,10 +4,7 @@ import MachineStatusBadge from './MachineStatusBadge';
 import ConfirmationModal from './ConfirmationModal';
 import { useAuth } from '../context/AuthContext';
 import { fetchApi } from '../api/client';
-import { 
-  Wrench, History, PackageCheck, CheckSquare, Play, Search, AlertTriangle, 
-  CheckCircle2, Send, Clock, ShieldAlert, AlertOctagon 
-} from 'lucide-react';
+import { Wrench, History, PackageCheck, CheckSquare, CheckCircle2 } from 'lucide-react';
 
 export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
   const { spareParts, refreshData } = useAuth();
@@ -20,6 +17,10 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
   const [isUpdating, setIsUpdating] = useState(false);
   const [showCompleteConfirm, setShowCompleteConfirm] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+
+  // Inline missing-part flag (replaces the old blocking browser prompt).
+  const [showMissingPartInput, setShowMissingPartInput] = useState(false);
+  const [missingPartReason, setMissingPartReason] = useState('');
 
   const handleToggleChecklist = (checkId) => {
     setChecklist(prev => prev.map(c => c.checkId === checkId ? { ...c, passed: !c.passed } : c));
@@ -50,7 +51,7 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
       });
 
       setActiveStage(newStage);
-      setStatusMsg(`Job Card moved to stage '${newStage}'.`);
+      setStatusMsg(`Job card moved to stage '${newStage}'.`);
       await refreshData();
     } catch (err) {
       setStatusMsg(`Error: ${err.message}`);
@@ -74,80 +75,80 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
         })
       });
 
-      setStatusMsg('Spare part deducted and logged on Job Card.');
+      setStatusMsg('Spare part deducted and logged on job card.');
       setSelectedPartId('');
       setPartQuantity(1);
       await refreshData();
     } catch (err) {
-      setStatusMsg(`Part Error: ${err.message}`);
+      setStatusMsg(`Part error: ${err.message}`);
     } finally {
       setIsUpdating(false);
     }
   };
 
   const handleFlagMissingPart = async () => {
-    const reason = prompt('Enter notes for missing spare part delay:');
+    const reason = missingPartReason.trim();
     if (!reason) return;
+    setIsUpdating(true);
+    setStatusMsg('');
 
     try {
       await fetchApi(`/job-cards/${jobCard.jobId}/flag-unavailable-part`, {
         method: 'POST',
         body: JSON.stringify({ notes: reason })
       });
-      setStatusMsg('Missing part flagged. Supervisor alerted on Exception Dashboard.');
+      setStatusMsg('Missing part flagged. Supervisor alerted on the exception dashboard.');
+      setShowMissingPartInput(false);
+      setMissingPartReason('');
       await refreshData();
     } catch (err) {
-      setStatusMsg(`Flag Error: ${err.message}`);
+      setStatusMsg(`Flag error: ${err.message}`);
+    } finally {
+      setIsUpdating(false);
     }
   };
 
   const STAGES = [
-    { id: 'START', label: '1. Start Job' },
+    { id: 'START', label: '1. Start job' },
     { id: 'FINDING', label: '2. Findings' },
     { id: 'ACTION', label: '3. Action' },
-    { id: 'PARTS_USED', label: '4. Parts Log' },
-    { id: 'COMPLETED', label: '5. Submit Completion' }
+    { id: 'PARTS_USED', label: '4. Parts log' },
+    { id: 'COMPLETED', label: '5. Submit completion' }
   ];
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-2xl space-y-6 text-slate-100">
-      {/* Job Card Header */}
-      <div className="flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 gap-4">
+    <div className="panel space-y-4 p-4">
+      {/* Job card header */}
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-bold text-cyan-400 bg-cyan-950 px-2.5 py-0.5 rounded border border-cyan-800/50">
-              JOB CARD #{jobCard.jobId}
-            </span>
-            <span className="text-xs font-mono text-slate-400">
-              Breakdown: {jobCard.breakdownId}
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="chip data font-bold">JOB #{jobCard.jobId}</span>
+            <span className="meta">Breakdown {jobCard.breakdownId}</span>
           </div>
-          <h2 className="text-xl font-extrabold text-slate-100 mt-1 flex items-center gap-2">
-            <Wrench className="w-5 h-5 text-amber-400" />
+          <h2 className="mt-2 flex items-center gap-2 font-cond text-xl font-bold uppercase tracking-wide text-ink">
+            <Wrench className="h-5 w-5 text-accent" aria-hidden="true" />
             {machine?.name || jobCard.machineId}
           </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Location: {machine?.lineLocation} • Symptom: <strong className="text-amber-300">{breakdown?.symptomLabel || breakdown?.reportedSymptom}</strong>
+          <p className="mt-0.5 text-xs text-muted">
+            Location {machine?.lineLocation} <span className="text-line">/</span> Symptom{' '}
+            <strong className="text-ink">{breakdown?.symptomLabel || breakdown?.reportedSymptom}</strong>
           </p>
         </div>
 
-        <div className="text-right flex flex-col items-end gap-1">
+        <div className="flex flex-col items-start gap-1 sm:items-end">
           <MachineStatusBadge status={machine?.status || 'UNDER_MAINTENANCE'} />
-          <span className="text-[10px] text-slate-400 font-mono">
-            Priority: <strong className="text-red-400">{breakdown?.priorityTier} ({breakdown?.calculatedPriorityScore}/100)</strong>
+          <span className="meta">
+            Priority {breakdown?.priorityTier} ({breakdown?.calculatedPriorityScore}/100)
           </span>
         </div>
       </div>
 
-      {/* Software Maintenance Lock Disclaimer */}
       <SoftwareLotoBanner isLocked={true} lockId={machine?.activeLockId} />
 
-      {/* Structured Job Stage Progress Bar */}
+      {/* Structured job stage progress */}
       <div>
-        <span className="text-xs font-semibold text-slate-400 block mb-2 uppercase tracking-wider">
-          Structured Repair Progress Steps:
-        </span>
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2" role="group" aria-label="Repair Progress Steps">
+        <span className="label mb-2">Structured repair progress</span>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" role="group" aria-label="Repair progress stages">
           {STAGES.map((s, idx) => {
             const isActive = activeStage === s.id;
             const isPast = STAGES.findIndex(x => x.id === activeStage) > idx;
@@ -155,14 +156,15 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
             return (
               <button
                 key={s.id}
+                type="button"
                 onClick={() => handleUpdateStage(s.id)}
                 disabled={isUpdating}
-                className={`py-2 px-3 rounded-lg text-xs font-bold text-center border transition-all ${
+                className={`border px-3 py-2 text-center font-cond text-xs font-semibold uppercase tracking-wide transition-colors ${
                   isActive
-                    ? 'bg-cyan-500 text-slate-950 border-cyan-400 shadow-md font-extrabold scale-[1.02]'
+                    ? 'border-accent bg-accent text-accent-ink'
                     : isPast
-                    ? 'bg-slate-800 text-emerald-300 border-emerald-500/30'
-                    : 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300'
+                    ? 'border-running bg-running/15 text-ink'
+                    : 'border-line bg-panel text-muted hover:text-ink'
                 }`}
               >
                 {s.label}
@@ -173,66 +175,64 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
       </div>
 
       {statusMsg && (
-        <div className="p-3 bg-slate-950 border border-slate-800 text-xs font-mono text-cyan-300 rounded-lg" role="status">
-          {statusMsg}
-        </div>
+        <p className="border border-line bg-inset p-3 text-xs text-ink" role="status">{statusMsg}</p>
       )}
 
-      {/* 2-Column Grid: Left (Ready-Made History & Intelligence) | Right (Technician Work Log & Parts) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        
-        {/* Left Column: Auto-Surfaced Machine History & Suggested Checklist */}
+      {/* Two-column work area */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Left: machine history + checklist */}
         <div className="space-y-4">
-          
-          {/* Auto Surfaced History Box */}
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-            <h3 className="text-xs font-bold text-slate-200 flex items-center gap-2 uppercase tracking-wider border-b border-slate-800 pb-2">
-              <History className="w-4 h-4 text-cyan-400" />
-              Auto-Surfaced Machine History
+          <div className="border border-line bg-inset p-4">
+            <h3 className="flex items-center gap-2 border-b border-line pb-2 font-cond text-xs font-semibold uppercase tracking-wide text-ink">
+              <History className="h-4 w-4 text-accent" aria-hidden="true" />
+              Auto-surfaced machine history
             </h3>
 
             {jobCard.surfacedHistory ? (
-              <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-                <div className="bg-slate-900 p-2.5 rounded border border-slate-800">
-                  <span className="text-[10px] text-slate-400 block">Total Past Incidents:</span>
-                  <span className="font-bold text-cyan-300">{jobCard.surfacedHistory.totalIncidentsCount} logged</span>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <div className="border border-line bg-surface p-2.5">
+                  <span className="label">Total past incidents</span>
+                  <span className="data mt-0.5 block text-xs font-bold text-ink">
+                    {jobCard.surfacedHistory.totalIncidentsCount} logged
+                  </span>
                 </div>
-                <div className="bg-slate-900 p-2.5 rounded border border-slate-800">
-                  <span className="text-[10px] text-slate-400 block">Most Common Symptom:</span>
-                  <span className="font-bold text-amber-300">{jobCard.surfacedHistory.mostFrequentSymptom}</span>
+                <div className="border border-line bg-surface p-2.5">
+                  <span className="label">Most common symptom</span>
+                  <span className="mt-0.5 block text-xs font-bold text-ink">
+                    {jobCard.surfacedHistory.mostFrequentSymptom}
+                  </span>
                 </div>
-                <div className="col-span-2 bg-slate-900 p-2.5 rounded border border-slate-800">
-                  <span className="text-[10px] text-slate-400 block">Avg Repair Duration (MTTR):</span>
-                  <span className="font-bold text-emerald-400">{jobCard.surfacedHistory.averageRepairTimeMinutes} minutes</span>
+                <div className="col-span-2 border border-line bg-surface p-2.5">
+                  <span className="label">Avg repair duration (MTTR)</span>
+                  <span className="data mt-0.5 block text-xs font-bold text-running">
+                    {jobCard.surfacedHistory.averageRepairTimeMinutes} minutes
+                  </span>
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-slate-500">No prior incidents recorded for this equipment.</p>
+              <p className="mt-3 text-xs text-muted">No prior incidents recorded for this equipment.</p>
             )}
           </div>
 
-          {/* Suggested Safety & Technical Checklist */}
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-            <h3 className="text-xs font-bold text-slate-200 flex items-center gap-2 uppercase tracking-wider border-b border-slate-800 pb-2">
-              <CheckSquare className="w-4 h-4 text-emerald-400" />
-              Suggested Inspection & Safety Checklist
+          <div className="border border-line bg-inset p-4">
+            <h3 className="flex items-center gap-2 border-b border-line pb-2 font-cond text-xs font-semibold uppercase tracking-wide text-ink">
+              <CheckSquare className="h-4 w-4 text-running" aria-hidden="true" />
+              Inspection &amp; safety checklist
             </h3>
 
-            <div className="space-y-2">
+            <div className="mt-3 space-y-2">
               {checklist.map(item => (
                 <label
                   key={item.checkId}
-                  className={`flex items-center gap-3 p-2.5 rounded-lg border text-xs cursor-pointer transition-all ${
-                    item.passed
-                      ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-200'
-                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-850'
+                  className={`flex cursor-pointer items-center gap-3 border p-2.5 text-xs transition-colors ${
+                    item.passed ? 'border-running bg-running/10 text-ink' : 'border-line bg-surface text-muted hover:text-ink'
                   }`}
                 >
                   <input
                     type="checkbox"
                     checked={item.passed}
                     onChange={() => handleToggleChecklist(item.checkId)}
-                    className="w-4 h-4 rounded text-cyan-500 focus:ring-0 bg-slate-950 border-slate-700"
+                    className="h-4 w-4 shrink-0 accent-accent"
                   />
                   <span>{item.label}</span>
                 </label>
@@ -241,71 +241,98 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
           </div>
         </div>
 
-        {/* Right Column: Technician Findings, Actions, & Spare Parts Stock */}
+        {/* Right: findings, actions, spare parts */}
         <div className="space-y-4">
-          
-          {/* Findings & Action Taken Form */}
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-            <h3 className="text-xs font-bold text-slate-200 flex items-center gap-2 uppercase tracking-wider border-b border-slate-800 pb-2">
-              <Wrench className="w-4 h-4 text-amber-400" />
-              Diagnostic Findings & Action Log
+          <div className="border border-line bg-inset p-4">
+            <h3 className="flex items-center gap-2 border-b border-line pb-2 font-cond text-xs font-semibold uppercase tracking-wide text-ink">
+              <Wrench className="h-4 w-4 text-accent" aria-hidden="true" />
+              Diagnostic findings &amp; action log
             </h3>
 
-            <div>
-              <label htmlFor="findings-text" className="text-[11px] font-semibold text-slate-400 block mb-1">
-                Root Cause Finding:
-              </label>
-              <input
-                id="findings-text"
-                type="text"
-                placeholder="E.g. Spindle bearing ball worn, thermal sensor failure..."
-                value={findingsText}
-                onChange={(e) => setFindingsText(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-              />
-            </div>
+            <div className="mt-3 space-y-3">
+              <div>
+                <label htmlFor="findings-text" className="label mb-1">Root cause finding</label>
+                <input
+                  id="findings-text"
+                  type="text"
+                  placeholder="e.g. Spindle bearing ball worn, thermal sensor failure"
+                  value={findingsText}
+                  onChange={(e) => setFindingsText(e.target.value)}
+                  className="field"
+                />
+              </div>
 
-            <div>
-              <label htmlFor="action-taken-text" className="text-[11px] font-semibold text-slate-400 block mb-1">
-                Action Taken / Repair Executed:
-              </label>
-              <textarea
-                id="action-taken-text"
-                rows="2"
-                placeholder="E.g. Replaced bearing 6205, lubricated housing, calibrated 0-axis..."
-                value={actionTakenText}
-                onChange={(e) => setActionTakenText(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-              ></textarea>
+              <div>
+                <label htmlFor="action-taken-text" className="label mb-1">Action taken / repair executed</label>
+                <textarea
+                  id="action-taken-text"
+                  rows="2"
+                  placeholder="e.g. Replaced bearing 6205, lubricated housing, calibrated 0-axis"
+                  value={actionTakenText}
+                  onChange={(e) => setActionTakenText(e.target.value)}
+                  className="field"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Spare Parts Stock Checker & Usage Logger */}
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h3 className="text-xs font-bold text-slate-200 flex items-center gap-2 uppercase tracking-wider">
-                <PackageCheck className="w-4 h-4 text-cyan-400" />
-                Spare Parts Stock & Usage
+          <div className="border border-line bg-inset p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+              <h3 className="flex items-center gap-2 font-cond text-xs font-semibold uppercase tracking-wide text-ink">
+                <PackageCheck className="h-4 w-4 text-accent" aria-hidden="true" />
+                Spare parts stock &amp; usage
               </h3>
 
-              <button
-                type="button"
-                onClick={handleFlagMissingPart}
-                className="text-[10px] font-bold text-amber-400 bg-amber-950/60 px-2 py-1 rounded border border-amber-500/30 hover:bg-amber-900/60"
-              >
-                Flag Missing Part Delay
-              </button>
+              {!showMissingPartInput && (
+                <button
+                  type="button"
+                  onClick={() => setShowMissingPartInput(true)}
+                  className="btn h-8 text-[11px]"
+                >
+                  Flag missing part
+                </button>
+              )}
             </div>
 
-            {/* Deduct Spare Part Form */}
-            <form onSubmit={handleLogSparePart} className="flex gap-2">
+            {showMissingPartInput && (
+              <div className="mt-3 border border-locked bg-locked/10 p-2.5">
+                <span className="label mb-1 text-locked">Missing part delay - reason required</span>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    aria-label="Missing part reason"
+                    placeholder="e.g. Bearing 6205 out of stock, ETA 2 days"
+                    value={missingPartReason}
+                    onChange={(e) => setMissingPartReason(e.target.value)}
+                    className="field min-w-[160px] flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleFlagMissingPart}
+                    disabled={isUpdating || !missingPartReason.trim()}
+                    className="btn btn-danger"
+                  >
+                    Flag delay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowMissingPartInput(false); setMissingPartReason(''); }}
+                    className="btn btn-ghost"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleLogSparePart} className="mt-3 flex flex-wrap gap-2">
               <select
-                aria-label="Select Spare Part from Stock"
+                aria-label="Select spare part from stock"
                 value={selectedPartId}
                 onChange={(e) => setSelectedPartId(e.target.value)}
-                className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+                className="field min-w-[140px] flex-1"
               >
-                <option value="">Select Spare Part from Stock...</option>
+                <option value="">Select spare part from stock...</option>
                 {spareParts.map(p => (
                   <option key={p.partId} value={p.partId}>
                     {p.name} (Stock: {p.currentStock})
@@ -317,29 +344,25 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
                 type="number"
                 min="1"
                 max="10"
-                aria-label="Spare Part Quantity"
+                aria-label="Spare part quantity"
                 value={partQuantity}
                 onChange={(e) => setPartQuantity(e.target.value)}
-                className="w-16 bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-200 text-center"
+                className="field w-16 px-0 text-center"
               />
 
-              <button
-                type="submit"
-                className="bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold px-3 py-2 rounded-lg text-xs transition-all focus:ring-2 focus:ring-cyan-500"
-              >
+              <button type="submit" className="btn btn-primary">
                 Deduct
               </button>
             </form>
 
-            {/* List of Spare Parts Used on this Job */}
             {jobCard.partsUsed && jobCard.partsUsed.length > 0 && (
-              <div className="mt-2 pt-2 border-t border-slate-800/80">
-                <span className="text-[11px] font-semibold text-slate-400 block mb-1">Parts Used on Job Card:</span>
-                <div className="space-y-1 font-mono text-xs">
+              <div className="mt-3 border-t border-line pt-2">
+                <span className="label mb-1">Parts used on this job</span>
+                <div className="space-y-1">
                   {jobCard.partsUsed.map((pu, idx) => (
-                    <div key={idx} className="bg-slate-900 p-2 rounded flex justify-between text-slate-300 border border-slate-850">
-                      <span>{pu.partName}</span>
-                      <strong className="text-cyan-400">{pu.quantity}x</strong>
+                    <div key={idx} className="flex justify-between border border-line bg-surface p-2 text-xs">
+                      <span className="text-muted">{pu.partName}</span>
+                      <strong className="data text-ink">{pu.quantity}x</strong>
                     </div>
                   ))}
                 </div>
@@ -347,38 +370,37 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
             )}
           </div>
         </div>
-
       </div>
 
-      {/* Completion & Submit for Supervisor Inspection */}
-      <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-slate-400">
-          Once complete, submit job card for Supervisor 5-point safety inspection & machine unlock.
+      {/* Completion */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <p className="max-w-md text-xs text-muted">
+          When complete, submit the job card for the supervisor 5-point safety inspection and machine release.
         </p>
 
         <button
+          type="button"
           onClick={() => handleUpdateStage('COMPLETED')}
           disabled={isUpdating || activeStage === 'COMPLETED'}
-          className={`py-3 px-6 rounded-xl font-extrabold text-xs transition-all flex items-center gap-2 shadow-lg ${
+          className={`btn w-full sm:w-auto ${
             activeStage === 'COMPLETED'
-              ? 'bg-slate-800 text-emerald-400 border border-emerald-500/40 cursor-default'
-              : 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 focus:ring-2 focus:ring-emerald-500'
+              ? 'border-running text-running'
+              : 'border-running bg-running text-white'
           }`}
         >
-          <CheckCircle2 className="w-4 h-4" />
-          {activeStage === 'COMPLETED' ? 'Submitted for Supervisor Inspection' : 'Complete Repair & Request Supervisor Release'}
+          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+          {activeStage === 'COMPLETED' ? 'Submitted for inspection' : 'Complete repair & request release'}
         </button>
       </div>
 
-      {/* Confirmation Modal Before Completing Job */}
       <ConfirmationModal
         isOpen={showCompleteConfirm}
-        title="Confirm Repair Completion"
-        message={`Are you sure you want to mark repair work for '${machine?.name || jobCard.machineId}' as COMPLETED and submit for Supervisor Safety Inspection?`}
+        title="Confirm repair completion"
+        message={`Mark repair work for '${machine?.name || jobCard.machineId}' as completed and submit it for supervisor safety inspection?`}
         machineId={jobCard.machineId}
         actionType="INFO"
-        confirmText="Submit for Supervisor Inspection"
-        cancelText="Keep Editing"
+        confirmText="Submit for inspection"
+        cancelText="Keep editing"
         onConfirm={() => executeStageUpdate('COMPLETED')}
         onCancel={() => setShowCompleteConfirm(false)}
         isProcessing={isUpdating}

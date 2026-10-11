@@ -4,9 +4,10 @@ import SymptomPicker from './SymptomPicker';
 import SoftwareLotoBanner from './SoftwareLotoBanner';
 import MachineStatusBadge from './MachineStatusBadge';
 import ConfirmationModal from './ConfirmationModal';
+import StatusStrip from './StatusStrip';
 import { useAuth } from '../context/AuthContext';
 import { fetchApi } from '../api/client';
-import { AlertOctagon, CheckCircle2, ShieldAlert, Cpu, ArrowRight, RefreshCw, FileText } from 'lucide-react';
+import { CheckCircle2, Cpu, ArrowRight, RefreshCw, FileText } from 'lucide-react';
 
 export default function OperatorView() {
   const { machines, breakdowns, refreshData } = useAuth();
@@ -17,6 +18,10 @@ export default function OperatorView() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [successResult, setSuccessResult] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const activeBreakdown = selectedMachine
+    ? breakdowns.find(b => b.machineId === selectedMachine.machineId && b.status !== 'CLOSED')
+    : null;
 
   const handleTriggerConfirmModal = (e) => {
     e.preventDefault();
@@ -57,108 +62,98 @@ export default function OperatorView() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <header className="bg-gradient-to-r from-slate-900 via-slate-900 to-slate-950 border border-slate-800 rounded-xl p-5 shadow-xl flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4">
+      <StatusStrip />
+
+      <header className="panel flex flex-wrap items-center justify-between gap-3 p-4">
         <div>
-          <span className="text-xs font-mono uppercase text-cyan-400 font-semibold tracking-wider">
-            Machine Operator Workspace
-          </span>
-          <h1 className="text-lg font-bold text-slate-100 mt-0.5">
-            Quick Symptom Breakdown Reporting & Digital Lock Activation
+          <span className="label">Operator station</span>
+          <h1 className="mt-1 font-cond text-lg font-bold uppercase tracking-wide text-ink">
+            Report a machine breakdown
           </h1>
-          <p className="text-xs text-slate-400 mt-1 max-w-xl">
-            Report machine symptoms in 1 tap. Submitting immediately engages the digital maintenance lock and calculates rule-based priority.
+          <p className="mt-1 max-w-xl text-xs text-muted">
+            Select a machine, choose the fault category you observed, and submit. Submitting engages the
+            maintenance lock immediately.
           </p>
         </div>
 
-        <button
-          onClick={refreshData}
-          className="p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold border border-slate-700 transition-all flex items-center gap-2 focus:ring-2 focus:ring-cyan-500"
-          aria-label="Refresh Machine Telemetry Data"
-        >
-          <RefreshCw className="w-4 h-4" />
-          Refresh Status
+        <button type="button" onClick={refreshData} className="btn" aria-label="Refresh machine status">
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          Refresh status
         </button>
       </header>
 
-      {/* Step 1: Machine Selection (Dual Lookup) */}
       {!successResult && (
         <>
-          <DualMachineLookup
-            machines={machines}
-            onSelectMachine={(m) => setSelectedMachine(m)}
-          />
+          <DualMachineLookup machines={machines} onSelectMachine={setSelectedMachine} />
 
-          {/* Selected Machine Card & Symptom Form */}
           {selectedMachine && (
-            <form onSubmit={handleTriggerConfirmModal} className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl space-y-6 animate-fadeIn">
-              <div className="flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 gap-3">
+            <form onSubmit={handleTriggerConfirmModal} className="panel space-y-4 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
                 <div className="flex items-center gap-3">
-                  <div className="p-3 bg-cyan-950 text-cyan-400 rounded-xl border border-cyan-800/50">
-                    <Cpu className="w-6 h-6" />
+                  <div className="border border-line bg-inset p-2.5 text-accent">
+                    <Cpu className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div>
-                    <span className="text-xs font-mono text-cyan-400 font-bold">{selectedMachine.machineId}</span>
-                    <h2 className="font-bold text-base text-slate-100">{selectedMachine.name}</h2>
-                    <p className="text-xs text-slate-400">{selectedMachine.lineLocation} • Criticality: <strong className="text-amber-400">{selectedMachine.criticality}</strong></p>
+                    <span className="data text-xs font-bold text-ink">{selectedMachine.machineId}</span>
+                    <h2 className="font-cond text-base font-bold uppercase tracking-wide text-ink">
+                      {selectedMachine.name}
+                    </h2>
+                    <p className="text-xs text-muted">
+                      {selectedMachine.lineLocation} <span className="text-line">/</span> Criticality{' '}
+                      <strong className="text-ink">{selectedMachine.criticality}</strong>
+                    </p>
                   </div>
                 </div>
 
-                <div className="text-right">
-                  <MachineStatusBadge status={selectedMachine.status} />
-                </div>
+                <MachineStatusBadge status={selectedMachine.status} />
               </div>
 
-              {/* Software Lock Disclaimer Banner */}
-              <SoftwareLotoBanner isLocked={selectedMachine.status !== 'AVAILABLE'} lockId={selectedMachine.activeLockId} />
+              <SoftwareLotoBanner
+                isLocked={selectedMachine.status !== 'AVAILABLE'}
+                lockId={selectedMachine.activeLockId}
+                timestamp={selectedMachine.activeLockTimestamp}
+                technicianName={selectedMachine.activeLockTechnicianId}
+                reason={activeBreakdown?.notes || activeBreakdown?.symptomLabel}
+              />
 
-              {/* Step 2: 1-Tap Symptom Selection */}
               <SymptomPicker selectedSymptom={symptom} onSelectSymptom={setSymptom} />
 
-              {/* Optional Operator Notes */}
               <div>
-                <label htmlFor="operator-notes" className="text-xs font-semibold text-slate-300 uppercase tracking-wider block mb-1.5 flex items-center gap-1.5">
-                  <FileText className="w-4 h-4 text-cyan-400" />
-                  Optional Observations / Notes
+                <label htmlFor="operator-notes" className="label mb-1 flex items-center gap-1.5">
+                  <FileText className="h-4 w-4 text-accent" aria-hidden="true" />
+                  Operator observations (optional)
                 </label>
                 <textarea
                   id="operator-notes"
                   rows="2"
-                  placeholder="E.g. Heavy grinding noise from spindle gear, line halted at 14:20..."
+                  placeholder="e.g. Heavy grinding from spindle gear, line halted at 14:20"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-                ></textarea>
+                  className="field"
+                />
               </div>
 
               {errorMsg && (
-                <div className="p-3 bg-red-950/80 border border-red-500/40 rounded-lg text-xs text-red-300" role="alert">
+                <p className="border border-locked bg-locked/10 p-3 text-xs text-ink" role="alert">
                   {errorMsg}
-                </div>
+                </p>
               )}
 
-              {/* Submit Button */}
-              <div className="pt-2 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => setSelectedMachine(null)}
-                  className="text-xs text-slate-400 hover:text-slate-200"
-                >
-                  Cancel Selection
+              <div className="flex flex-col-reverse gap-3 border-t border-line pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <button type="button" onClick={() => setSelectedMachine(null)} className="btn btn-ghost">
+                  Cancel selection
                 </button>
 
                 <button
                   type="submit"
                   disabled={isSubmitting || selectedMachine.status !== 'AVAILABLE'}
-                  className={`py-3 px-6 rounded-xl font-bold text-xs transition-all flex items-center gap-2 shadow-lg ${
-                    selectedMachine.status === 'AVAILABLE'
-                      ? 'bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-slate-950 shadow-red-950/50 focus:ring-2 focus:ring-red-500'
-                      : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                  className={`btn btn-lg w-full justify-center sm:w-auto ${
+                    selectedMachine.status === 'AVAILABLE' ? 'btn-danger' : ''
                   }`}
                 >
-                  {isSubmitting ? 'Engaging Software Lock...' : 'Report Breakdown & Engage Software Lock'}
-                  <ArrowRight className="w-4 h-4" />
+                  {isSubmitting ? 'Engaging lock...' : 'Report & lock out'}
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </form>
@@ -166,58 +161,60 @@ export default function OperatorView() {
         </>
       )}
 
-      {/* Safety Confirmation Modal Before Submitting Breakdown */}
       {selectedMachine && (
         <ConfirmationModal
           isOpen={showConfirmModal}
-          title="Confirm Breakdown & Lockout"
-          message={`Are you sure you want to report a breakdown for '${selectedMachine.name} (${selectedMachine.machineId})'? This action will immediately engage the Digital Maintenance Software Lock and flag the equipment as UNAVAILABLE.`}
+          title="Confirm breakdown & lockout"
+          message={`Report a breakdown for '${selectedMachine.name} (${selectedMachine.machineId})'? This immediately engages the digital maintenance lock and flags the equipment as unavailable.`}
           machineId={selectedMachine.machineId}
           actionType="DANGER"
-          confirmText="Yes, Engage Software Lock"
-          cancelText="Go Back"
+          confirmText="Engage lock"
+          cancelText="Go back"
           onConfirm={handleReportBreakdown}
           onCancel={() => setShowConfirmModal(false)}
           isProcessing={isSubmitting}
         />
       )}
 
-      {/* Success Modal / Card after reporting breakdown */}
       {successResult && (
-        <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-6 shadow-2xl space-y-6 text-slate-200 animate-fadeIn">
-          <div className="flex items-center gap-4 border-b border-slate-800 pb-4">
-            <div className="p-3 bg-emerald-500/20 text-emerald-400 rounded-xl border border-emerald-500/30">
-              <CheckCircle2 className="w-8 h-8" />
+        <div className="panel space-y-4 p-4">
+          <div className="flex items-center gap-4 border-b border-line pb-4">
+            <div className="border border-running bg-running/15 p-3 text-running">
+              <CheckCircle2 className="h-7 w-7" aria-hidden="true" />
             </div>
             <div>
-              <span className="text-xs font-mono text-emerald-400 font-bold uppercase">Breakdown Ticket Generated</span>
-              <h2 className="text-xl font-extrabold text-slate-100">{successResult.breakdown?.breakdownId}</h2>
-              <p className="text-xs text-slate-400">Software Maintenance Lock successfully engaged for <strong className="text-cyan-400">{successResult.breakdown?.machineId}</strong>.</p>
+              <span className="label text-running">Breakdown ticket generated</span>
+              <h2 className="data font-cond text-xl font-bold tracking-wide text-ink">
+                {successResult.breakdown?.breakdownId}
+              </h2>
+              <p className="text-xs text-muted">
+                Maintenance lock engaged for{' '}
+                <strong className="text-ink">{successResult.breakdown?.machineId}</strong>.
+              </p>
             </div>
           </div>
 
           <SoftwareLotoBanner isLocked={true} lockId={successResult.digitalLock?.lockId} />
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 font-mono text-xs">
-            <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-              <span className="text-slate-400 text-[10px] block">Calculated Priority:</span>
-              <span className="font-bold text-red-400 text-sm">{successResult.breakdown?.priorityTier} ({successResult.breakdown?.calculatedPriorityScore}/100)</span>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="border border-line bg-inset p-3">
+              <span className="label">Calculated priority</span>
+              <span className="data mt-1 block text-sm font-bold text-locked">
+                {successResult.breakdown?.priorityTier} ({successResult.breakdown?.calculatedPriorityScore}/100)
+              </span>
             </div>
-            <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-              <span className="text-slate-400 text-[10px] block">Machine State:</span>
-              <span className="font-bold text-amber-400 text-sm">{successResult.machineStatus}</span>
+            <div className="border border-line bg-inset p-3">
+              <span className="label">Machine state</span>
+              <span className="data mt-1 block text-sm font-bold text-repair">{successResult.machineStatus}</span>
             </div>
-            <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-              <span className="text-slate-400 text-[10px] block">Digital Lock Key:</span>
-              <span className="font-bold text-cyan-400 text-sm">{successResult.digitalLock?.lockId}</span>
+            <div className="border border-line bg-inset p-3">
+              <span className="label">Lock code</span>
+              <span className="data mt-1 block text-sm font-bold text-ink">{successResult.digitalLock?.lockId}</span>
             </div>
           </div>
 
-          <button
-            onClick={handleResetForm}
-            className="w-full py-3 bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs rounded-xl border border-slate-700 transition-all focus:ring-2 focus:ring-cyan-500"
-          >
-            Report Another Breakdown
+          <button type="button" onClick={handleResetForm} className="btn w-full sm:w-auto">
+            Report another breakdown
           </button>
         </div>
       )}

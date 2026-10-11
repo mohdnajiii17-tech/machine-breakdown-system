@@ -1,119 +1,143 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { ShieldCheck, Cpu, UserCheck, Clock, Activity, AlertOctagon } from 'lucide-react';
+import { Activity, Clock, AlertOctagon, Sun, Moon, Cpu } from 'lucide-react';
+
+// Role-based navigation. Each role only sees the sections it needs.
+export const NAV_BY_ROLE = {
+  OPERATOR: [{ id: 'WORKFLOW', label: 'Report breakdown' }],
+  TECHNICIAN: [
+    { id: 'WORKFLOW', label: 'Work orders' },
+    { id: 'HEALTH', label: 'Machine health' },
+  ],
+  SUPERVISOR: [
+    { id: 'WORKFLOW', label: 'Dispatch' },
+    { id: 'HEALTH', label: 'Machine health' },
+    { id: 'AUDIT', label: 'Audit log' },
+  ],
+  ADMIN: [
+    { id: 'WORKFLOW', label: 'Dispatch' },
+    { id: 'HEALTH', label: 'Machine health' },
+    { id: 'AUDIT', label: 'Audit log' },
+  ],
+};
+
+const ROLE_ABBR = { OPERATOR: 'OP', TECHNICIAN: 'TECH', SUPERVISOR: 'SUP', ADMIN: 'ADMIN' };
 
 export default function Navbar({ activeTab, setActiveTab }) {
   const { currentUser, switchRole, DEFAULT_DEMO_USERS, breakdowns } = useAuth();
   const [time, setTime] = useState(new Date());
+  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
 
   useEffect(() => {
     const timer = setInterval(() => setTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('theme', theme);
+  }, [theme]);
+
   const activeLocksCount = breakdowns.filter(b => b.status === 'LOCKED' || b.status === 'IN_PROGRESS').length;
+  const tabs = NAV_BY_ROLE[currentUser.role] || NAV_BY_ROLE.OPERATOR;
 
   return (
-    <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-40">
-      {/* Top Telemetry & Role Switcher Bar */}
-      <div className="bg-slate-950 px-4 py-1.5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1.5 font-mono text-cyan-400 font-semibold uppercase tracking-wider">
-            <Activity className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-            Smart LOTO Coordination System
-          </span>
-          <span className="text-slate-600">|</span>
-          <span className="text-slate-400 flex items-center gap-1 font-mono">
-            <Clock className="w-3 h-3 text-slate-500" />
-            {time.toLocaleTimeString()}
-          </span>
-        </div>
+    <header className="sticky top-0 z-40 border-b border-line bg-surface">
+      {/* Telemetry strip: system id, clock, theme, role switcher, role badge */}
+      <div className="border-b border-line bg-inset">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex items-center gap-3 text-[11px]">
+            <span className="flex items-center gap-1.5 font-cond font-semibold uppercase tracking-wider text-ink">
+              <Activity className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+              Maintenance Control
+            </span>
+            <span className="hidden text-line sm:inline" aria-hidden="true">/</span>
+            <span className="hidden items-center gap-1 font-mono text-muted sm:flex">
+              <Clock className="h-3 w-3" aria-hidden="true" />
+              {time.toLocaleTimeString()}
+            </span>
+          </div>
 
-        {/* 1-Click Role Switcher Dropdown & Badges */}
-        <div className="flex items-center gap-2">
-          <span className="text-slate-400 font-medium">Demo Switcher:</span>
-          <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded border border-slate-800">
-            {DEFAULT_DEMO_USERS.map(user => {
-              const isActive = currentUser.userId === user.userId;
-              return (
-                <button
-                  key={user.userId}
-                  onClick={() => switchRole(user)}
-                  className={`px-2 py-0.5 rounded text-xs font-semibold transition-all ${
-                    isActive
-                      ? 'bg-cyan-500 text-slate-950 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-                  }`}
-                >
-                  {user.role}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+              className="btn h-7 px-2"
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title="Toggle theme"
+            >
+              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" aria-hidden="true" /> : <Moon className="h-3.5 w-3.5" aria-hidden="true" />}
+            </button>
+
+            <div className="flex items-stretch border border-line bg-panel" role="group" aria-label="Demo role switcher">
+              {DEFAULT_DEMO_USERS.map(user => {
+                const isActive = currentUser.userId === user.userId;
+                return (
+                  <button
+                    key={user.userId}
+                    onClick={() => switchRole(user)}
+                    title={user.role}
+                    aria-pressed={isActive}
+                    className={`h-7 px-2 font-mono text-[10px] font-semibold uppercase tracking-wide transition-colors ${
+                      isActive ? 'bg-accent text-accent-ink' : 'text-muted hover:bg-surface hover:text-ink'
+                    }`}
+                  >
+                    {ROLE_ABBR[user.role] || user.role}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="chip h-7" title={`Signed in as ${currentUser.role}`}>
+              <span className="swatch bg-accent" aria-hidden="true" />
+              {ROLE_ABBR[currentUser.role] || currentUser.role}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Main Navbar Navigation */}
-      <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+      {/* Identity + primary navigation */}
+      <div className="mx-auto flex max-w-[1600px] flex-col gap-2 px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-lg shadow-lg text-slate-950">
-            <Cpu className="w-6 h-6" />
+          <div className="border border-accent bg-accent p-1.5 text-accent-ink">
+            <Cpu className="h-5 w-5" aria-hidden="true" />
           </div>
-          <div>
-            <span className="font-bold text-lg text-slate-100 tracking-tight flex items-center gap-2">
-              Industrial Breakdown & Maintenance Lock
-            </span>
-            <p className="text-xs text-slate-400 flex items-center gap-2">
-              <span>Active User: <strong className="text-cyan-400">{currentUser.name}</strong></span>
-              <span className="text-slate-600" aria-hidden="true">•</span>
-              <span className="bg-slate-800 text-slate-300 px-2 py-0.5 rounded text-[10px] font-mono border border-slate-700">
-                {currentUser.role}
-              </span>
+          <div className="min-w-0">
+            <p className="font-cond text-sm font-bold uppercase leading-none tracking-wide text-ink">
+              Factory Lock
+            </p>
+            <p className="meta mt-1 truncate">
+              {currentUser.name} <span className="text-line">/</span> {currentUser.badge || currentUser.role}
             </p>
           </div>
         </div>
 
-        {/* Status Indicators & Main Navigation Tabs */}
-        <div className="flex items-center gap-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           {activeLocksCount > 0 && (
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded bg-red-950/60 border border-red-500/30 text-red-300 text-xs font-semibold animate-pulse">
-              <AlertOctagon className="w-4 h-4 text-red-400" />
-              <span>{activeLocksCount} Machine(s) Locked</span>
-            </div>
+            <span className="chip h-8 self-start border-locked bg-locked/15 text-locked sm:self-auto">
+              <AlertOctagon className="h-4 w-4" aria-hidden="true" />
+              {activeLocksCount} locked out
+            </span>
           )}
 
-          {/* Navigation Tab Links */}
-          <nav className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
-            <button
-              onClick={() => setActiveTab('WORKFLOW')}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-                activeTab === 'WORKFLOW'
-                  ? 'bg-slate-800 text-cyan-400 border border-slate-700 font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Main Dashboard
-            </button>
-            <button
-              onClick={() => setActiveTab('HEALTH')}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-                activeTab === 'HEALTH'
-                  ? 'bg-slate-800 text-cyan-400 border border-slate-700 font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Machine Health
-            </button>
-            <button
-              onClick={() => setActiveTab('AUDIT')}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
-                activeTab === 'AUDIT'
-                  ? 'bg-slate-800 text-cyan-400 border border-slate-700 font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Audit Trail
-            </button>
+          <nav className="flex items-stretch overflow-x-auto border border-line bg-inset" aria-label="Primary">
+            {tabs.map(tab => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`h-9 shrink-0 border-b-2 px-3 font-cond text-xs font-semibold uppercase tracking-wide transition-colors ${
+                    isActive
+                      ? 'border-accent bg-panel text-ink'
+                      : 'border-transparent text-muted hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </nav>
         </div>
       </div>

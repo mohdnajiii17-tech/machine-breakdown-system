@@ -1,90 +1,125 @@
 import React from 'react';
+import MachineStatusBadge from './MachineStatusBadge';
 import { useAuth } from '../context/AuthContext';
-import { Activity, ShieldAlert, Clock, AlertTriangle, CheckCircle2, TrendingUp, Cpu } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 
 export default function MachineHealthSummary() {
   const { machines, breakdowns, jobCards } = useAuth();
+  const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
+
+  const perMachine = machines
+    .map(machine => {
+      const recentCount = breakdowns.filter(
+        b => b.machineId === machine.machineId && new Date(b.createdAt || b.timestamp).getTime() >= cutoff
+      ).length;
+      return { machineId: machine.machineId, name: machine.name, count: recentCount };
+    })
+    .sort((a, b) => b.count - a.count);
+
+  const maxCount = Math.max(1, ...perMachine.map(p => p.count));
 
   return (
-    <div className="space-y-6">
-      {/* Banner */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-xl">
-        <span className="text-xs font-mono uppercase text-cyan-400 font-semibold tracking-wider">
-          Equipment Intelligence
-        </span>
-        <h1 className="text-lg font-bold text-slate-100 mt-0.5">
-          Machine Health Summaries & Reliability Telemetry
-        </h1>
-        <p className="text-xs text-slate-400 mt-1">
-          Aggregated MTTR (Mean Time To Repair), breakdown frequency, repeated-failure alerts, and health scores across factory lines.
+    <div className="space-y-4">
+      <header className="panel p-4">
+        <span className="label">Reliability</span>
+        <h1 className="mt-1 font-cond text-lg font-bold uppercase tracking-wide text-ink">Machine health</h1>
+        <p className="mt-1 max-w-xl text-xs text-muted">
+          Breakdown counts, repair times, and repeated-failure alerts for each machine.
         </p>
+      </header>
+
+      {/* One honest chart: breakdowns per machine over the last 90 days */}
+      <div className="panel">
+        <div className="panel-h">
+          <h2 className="panel-title">Breakdowns by machine - last 90 days</h2>
+          <span className="meta">{breakdowns.length} total events</span>
+        </div>
+        <div className="space-y-2 p-3">
+          {perMachine.map(p => (
+            <div key={p.machineId} className="flex items-center gap-3">
+              <span className="data w-20 shrink-0 text-xs font-bold text-ink">{p.machineId}</span>
+              <div className="h-4 flex-1 border border-line bg-inset" role="img" aria-label={`${p.machineId}: ${p.count} breakdowns in the last 90 days`}>
+                <div className="h-full bg-muted" style={{ width: `${(p.count / maxCount) * 100}%` }} />
+              </div>
+              <span className="data w-8 shrink-0 text-right text-xs text-muted">{p.count}</span>
+            </div>
+          ))}
+        </div>
       </div>
 
-      {/* Machine Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      {/* Dense machine grid */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
         {machines.map(machine => {
           const machineBreakdowns = breakdowns.filter(b => b.machineId === machine.machineId);
-          const hasRepeatedFailure = machineBreakdowns.length >= 3;
+          const recentBreakdowns = machineBreakdowns.filter(
+            b => new Date(b.createdAt || b.timestamp).getTime() >= cutoff
+          );
+          const hasRepeatedFailure = recentBreakdowns.length >= 3;
+          const completedJobs = jobCards.filter(j => j.machineId === machine.machineId && j.startTime && j.completionTime);
+          const mttrMinutes = completedJobs.length
+            ? Math.round(
+                completedJobs.reduce((sum, j) => sum + (new Date(j.completionTime) - new Date(j.startTime)), 0) /
+                  completedJobs.length /
+                  60000
+              )
+            : null;
+
+          const healthTone =
+            machine.healthScore >= 80 ? 'text-running' : machine.healthScore >= 65 ? 'text-repair' : 'text-locked';
 
           return (
-            <div
-              key={machine.machineId}
-              className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-xl space-y-4 flex flex-col justify-between"
-            >
+            <div key={machine.machineId} className="panel flex flex-col justify-between p-4">
               <div>
-                {/* Header */}
-                <div className="flex justify-between items-start border-b border-slate-800 pb-3 mb-3">
+                <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
                   <div>
-                    <span className="text-xs font-mono font-bold text-cyan-400">{machine.machineId}</span>
-                    <h3 className="font-bold text-base text-slate-100">{machine.name}</h3>
-                    <p className="text-xs text-slate-400">{machine.lineLocation}</p>
+                    <span className="data text-xs font-bold text-ink">{machine.machineId}</span>
+                    <h3 className="font-cond text-base font-bold uppercase tracking-wide text-ink">{machine.name}</h3>
+                    <p className="text-xs text-muted">{machine.lineLocation}</p>
                   </div>
                   <div className="text-right">
-                    <span className="text-[10px] text-slate-400 block font-mono">HEALTH SCORE</span>
-                    <span className={`text-lg font-extrabold font-mono ${
-                      machine.healthScore >= 80 ? 'text-emerald-400' : machine.healthScore >= 65 ? 'text-amber-400' : 'text-red-400'
-                    }`}>
+                    <span className="label">Health</span>
+                    <span className={`data block font-cond text-lg font-bold ${healthTone}`}>
                       {machine.healthScore}/100
                     </span>
                   </div>
                 </div>
 
-                {/* Repeated Failure Alert */}
                 {hasRepeatedFailure && (
-                  <div className="bg-red-950/80 border border-red-500/40 rounded-lg p-2.5 mb-3 text-xs text-red-300 flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-                    <span><strong>REPEATED FAILURE DETECTED:</strong> {machineBreakdowns.length} incidents logged in past 90 days.</span>
-                  </div>
+                  <p className="mt-3 flex items-center gap-2 border border-locked bg-locked/10 p-2 text-[11px] text-locked">
+                    <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Repeated failure: {recentBreakdowns.length} incidents in 90 days.
+                  </p>
                 )}
 
-                {/* Metric Summary Cards */}
-                <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                  <div className="bg-slate-950 p-2.5 rounded border border-slate-850">
-                    <span className="text-[10px] text-slate-400 block">Total Breakdowns:</span>
-                    <strong className="text-slate-200">{machine.totalBreakdownsCount || machineBreakdowns.length} logged</strong>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <div className="border border-line bg-inset p-2.5">
+                    <span className="label">Total breakdowns</span>
+                    <span className="data mt-0.5 block text-xs font-bold text-ink">
+                      {machine.totalBreakdownsCount || machineBreakdowns.length}
+                    </span>
                   </div>
-                  <div className="bg-slate-950 p-2.5 rounded border border-slate-850">
-                    <span className="text-[10px] text-slate-400 block">Criticality Rating:</span>
-                    <strong className="text-amber-400">{machine.criticality}</strong>
+                  <div className="border border-line bg-inset p-2.5">
+                    <span className="label">Criticality</span>
+                    <span className="mt-0.5 block text-xs font-bold text-ink">{machine.criticality}</span>
                   </div>
-                  <div className="bg-slate-950 p-2.5 rounded border border-slate-850">
-                    <span className="text-[10px] text-slate-400 block">Est. MTTR:</span>
-                    <strong className="text-emerald-400">45 minutes</strong>
+                  <div className="border border-line bg-inset p-2.5">
+                    <span className="label">Avg repair time</span>
+                    <span className="data mt-0.5 block text-xs font-bold text-running">
+                      {mttrMinutes !== null ? `${mttrMinutes} min` : 'No data'}
+                    </span>
                   </div>
-                  <div className="bg-slate-950 p-2.5 rounded border border-slate-850">
-                    <span className="text-[10px] text-slate-400 block">Current Status:</span>
-                    <strong className={machine.status === 'AVAILABLE' ? 'text-emerald-400' : 'text-red-400'}>
-                      {machine.status}
-                    </strong>
+                  <div className="border border-line bg-inset p-2.5">
+                    <span className="label">Status</span>
+                    <span className="mt-0.5 block">
+                      <MachineStatusBadge status={machine.status} size="sm" />
+                    </span>
                   </div>
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-800 text-[11px] text-slate-400 flex justify-between items-center">
-                <span>Last Maintenance:</span>
-                <span className="font-mono text-slate-300">
-                  {new Date(machine.lastMaintenanceDate).toLocaleDateString()}
-                </span>
+              <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-[11px] text-muted">
+                <span>Last maintenance</span>
+                <span className="data">{new Date(machine.lastMaintenanceDate).toLocaleDateString()}</span>
               </div>
             </div>
           );

@@ -3,9 +3,10 @@ import { fallbackStore, isMongoActive } from '../config/db.js';
 import Machine from '../models/Machine.js';
 import Breakdown from '../models/Breakdown.js';
 import JobCard from '../models/JobCard.js';
+import AuditLog from '../models/AuditLog.js';
 import { surfaceMachineHistory } from '../services/historyRetriever.js';
 import { detectRepeatedFailures } from '../services/repeatedFailureDetector.js';
-import { authenticateToken } from '../middleware/auth.js';
+import { authenticateToken, requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -20,6 +21,82 @@ router.get('/', authenticateToken, async (req, res) => {
   } catch (err) {
     return res.json(fallbackStore.machines);
   }
+});
+
+// Register a new machine (used when a scanned QR tag does not match an existing machine)
+router.post('/', authenticateToken, requireRole(['OPERATOR', 'SUPERVISOR', 'ADMIN']), async (req, res) => {
+  const { machineId, name, category, lineLocation, criticality } = req.body;
+
+  if (!machineId || !name || !category || !lineLocation) {
+    return res.status(400).json({
+      error: 'MISSING_FIELDS',
+      message: 'Machine ID, name, category and line location are required.'
+    });
+  }
+
+  const normalizedId = String(machineId).trim().toUpperCase();
+  const allowedCriticality = ['HIGH', 'MEDIUM', 'LOW'];
+  const requestedCriticality = String(criticality || '').trim().toUpperCase();
+  const normalizedCriticality = allowedCriticality.includes(requestedCriticality) ? requestedCriticality : 'MEDIUM';
+
+  // Reject duplicates so a scanned tag never overwrites an existing machine
+  let existing = null;
+  if (isMongoActive()) {
+    existing = await Machine.findOne({ machineId: normalizedId });
+  } else {
+    existing = fallbackStore.machines.find(m => m.machineId.toUpperCase() === normalizedId);
+  }
+
+  if (existing) {
+    return res.status(409).json({
+      error: 'MACHINE_EXISTS',
+      message: `Machine '${normalizedId}' is already registered.`
+    });
+  }
+
+  const newMachine = {
+    machineId: normalizedId,
+    name: String(name).trim(),
+    category: String(category).trim(),
+    lineLocation: String(lineLocation).trim(),
+    criticality: normalizedCriticality,
+    status: 'AVAILABLE',
+    digitalLockActive: false,
+    activeLockId: null,
+    activeLockTimestamp: null,
+    activeLockTechnicianId: null,
+    lastMaintenanceDate: new Date(),
+    totalBreakdownsCount: 0,
+    healthScore: 100,
+    createdAt: new Date()
+  };
+
+  const auditEntry = {
+    logId: `AUD-${Date.now().toString().slice(-6)}`,
+    timestamp: new Date(),
+    actorUserId: req.user.userId,
+    actorName: req.user.name || 'Operator',
+    actorRole: req.user.role,
+    actionType: 'MACHINE_REGISTERED',
+    machineId: normalizedId,
+    breakdownId: null,
+    previousState: null,
+    newState: 'AVAILABLE',
+    details: `Registered new machine '${newMachine.name}' (${normalizedId}) at ${newMachine.lineLocation}, criticality ${normalizedCriticality}.`
+  };
+
+  if (isMongoActive()) {
+    await Machine.create(newMachine);
+    await AuditLog.create(auditEntry);
+  } else {
+    fallbackStore.machines.push(newMachine);
+    fallbackStore.auditLogs.unshift(auditEntry);
+  }
+
+  return res.status(201).json({
+    message: `Machine '${normalizedId}' registered successfully.`,
+    machine: newMachine
+  });
 });
 
 // Dual lookup by QR code / Machine ID / Name search

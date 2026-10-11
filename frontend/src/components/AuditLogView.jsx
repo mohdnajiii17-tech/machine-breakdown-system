@@ -1,6 +1,16 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { ShieldCheck, Search, Filter, Clock, User, FileText } from 'lucide-react';
+import { Search, Filter, Download } from 'lucide-react';
+
+const ACTION_OPTIONS = [
+  'MACHINE_REGISTERED',
+  'SOFTWARE_LOCK_ENGAGED',
+  'TECHNICIAN_ASSIGNED',
+  'JOB_STAGE_UPDATED',
+  'SPARE_PART_USED',
+  'PART_UNAVAILABLE_FLAGGED',
+  'SOFTWARE_LOCK_RELEASED',
+];
 
 export default function AuditLogView() {
   const { auditLogs } = useAuth();
@@ -15,117 +25,137 @@ export default function AuditLogView() {
     return matchesSearch && matchesAction;
   });
 
+  const handleExport = () => {
+    const headers = ['Timestamp', 'Actor', 'Role', 'Action', 'Machine', 'PreviousState', 'NewState', 'Details'];
+    const rows = filteredLogs.map(log => [
+      log.timestamp || '',
+      log.actorName || '',
+      log.actorRole || '',
+      log.actionType || '',
+      log.machineId || '',
+      log.previousState || '',
+      log.newState || '',
+      log.details || '',
+    ]);
+    const escape = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const csv = [headers, ...rows].map(row => row.map(escape).join(',')).join('\r\n');
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-xl flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4">
+      <header className="panel flex flex-wrap items-center justify-between gap-3 p-4">
         <div>
-          <span className="text-xs font-mono uppercase text-cyan-400 font-semibold tracking-wider">
-            EHS Compliance & Security
-          </span>
-          <h1 className="text-lg font-bold text-slate-100 mt-0.5">
-            Immutable Maintenance Lock Audit Log
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Complete chronological record of all software lockout events, state transitions, technician work logs, and supervisor safety clearances.
+          <span className="label">Compliance</span>
+          <h1 className="mt-1 font-cond text-lg font-bold uppercase tracking-wide text-ink">Audit log</h1>
+          <p className="mt-1 max-w-xl text-xs text-muted">
+            Append-only record of lock events, state changes, work logs, and safety clearances.
           </p>
         </div>
 
-        <span className="text-xs font-mono bg-cyan-950 text-cyan-300 px-3 py-1.5 rounded-lg border border-cyan-800/50 font-bold">
-          {auditLogs.length} Records Logged
-        </span>
-      </div>
+        <div className="flex items-center gap-2">
+          <span className="meta">{auditLogs.length} records</span>
+          <button type="button" onClick={handleExport} className="btn">
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Export CSV
+          </button>
+        </div>
+      </header>
 
-      {/* Filter Bar */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-lg flex flex-wrap items-center justify-between gap-3">
-        <div className="flex-1 min-w-[240px] relative">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+      {/* Filters */}
+      <div className="panel flex flex-wrap items-center justify-between gap-3 p-3">
+        <div className="relative min-w-[240px] flex-1">
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted" aria-hidden="true" />
           <input
             type="text"
-            placeholder="Search audit trail by machine ID, user, or action..."
+            placeholder="Search by machine ID, user, or action..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+            aria-label="Search audit trail"
+            className="field pl-9"
           />
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <Filter className="w-4 h-4 text-slate-400" />
+        <div className="flex items-center gap-2">
+          <Filter className="h-4 w-4 text-muted" aria-hidden="true" />
           <select
             value={filterAction}
             onChange={(e) => setFilterAction(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+            aria-label="Filter by event type"
+            className="field w-auto"
           >
-            <option value="ALL">All Event Types</option>
-            <option value="SOFTWARE_LOCK_ENGAGED">SOFTWARE_LOCK_ENGAGED</option>
-            <option value="TECHNICIAN_ASSIGNED">TECHNICIAN_ASSIGNED</option>
-            <option value="JOB_STAGE_UPDATED">JOB_STAGE_UPDATED</option>
-            <option value="SPARE_PART_USED">SPARE_PART_USED</option>
-            <option value="PART_UNAVAILABLE_FLAGGED">PART_UNAVAILABLE_FLAGGED</option>
-            <option value="SOFTWARE_LOCK_RELEASED">SOFTWARE_LOCK_RELEASED</option>
+            <option value="ALL">All event types</option>
+            {ACTION_OPTIONS.map(action => (
+              <option key={action} value={action}>{action}</option>
+            ))}
           </select>
         </div>
       </div>
 
-      {/* Audit Logs Table */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl shadow-xl overflow-hidden">
+      {/* Table */}
+      <div className="panel overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs font-mono">
-            <thead className="bg-slate-950 text-slate-400 uppercase text-[11px] border-b border-slate-800">
+          <table className="w-full min-w-[720px] text-left text-xs">
+            <thead className="border-b border-line bg-inset text-muted">
               <tr>
-                <th className="py-3 px-4">Timestamp</th>
-                <th className="py-3 px-4">Actor / User</th>
-                <th className="py-3 px-4">Action Event</th>
-                <th className="py-3 px-4">Machine</th>
-                <th className="py-3 px-4">State Transition</th>
-                <th className="py-3 px-4">Details</th>
+                <th className="px-4 py-3 font-cond uppercase tracking-wide">Timestamp</th>
+                <th className="px-4 py-3 font-cond uppercase tracking-wide">Actor</th>
+                <th className="px-4 py-3 font-cond uppercase tracking-wide">Action</th>
+                <th className="px-4 py-3 font-cond uppercase tracking-wide">Machine</th>
+                <th className="px-4 py-3 font-cond uppercase tracking-wide">State transition</th>
+                <th className="px-4 py-3 font-cond uppercase tracking-wide">Details</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80 text-slate-300">
+            <tbody className="divide-y divide-line">
               {filteredLogs.length === 0 ? (
                 <tr>
-                  <td colSpan="6" className="py-8 text-center text-slate-500 italic">
-                    No audit log records match your filter query.
+                  <td colSpan="6" className="px-4 py-8 text-center text-muted">
+                    No audit records match your filter.
                   </td>
                 </tr>
               ) : (
                 filteredLogs.map((log, idx) => (
-                  <tr key={log.logId || idx} className="hover:bg-slate-850/50 transition-colors">
-                    <td className="py-3 px-4 text-slate-400 whitespace-nowrap">
+                  <tr key={log.logId || idx} className="hover:bg-inset">
+                    <td className="data whitespace-nowrap px-4 py-3 text-muted">
                       {new Date(log.timestamp).toLocaleString()}
                     </td>
-                    <td className="py-3 px-4">
-                      <span className="font-bold text-slate-200">{log.actorName}</span>
-                      <span className="text-[10px] text-slate-500 block font-sans">({log.actorRole})</span>
+                    <td className="px-4 py-3">
+                      <span className="font-semibold text-ink">{log.actorName}</span>
+                      <span className="block text-[11px] text-muted">{log.actorRole}</span>
                     </td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    <td className="px-4 py-3">
+                      <span className={`chip h-6 ${
                         log.actionType === 'SOFTWARE_LOCK_ENGAGED'
-                          ? 'bg-red-950 text-red-300 border border-red-500/30'
+                          ? 'border-locked bg-locked/15 text-locked'
                           : log.actionType === 'SOFTWARE_LOCK_RELEASED'
-                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/30'
-                          : 'bg-slate-800 text-cyan-300 border border-slate-700'
+                          ? 'border-running bg-running/15 text-running'
+                          : 'text-muted'
                       }`}>
                         {log.actionType}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-bold text-cyan-400">
-                      {log.machineId}
-                    </td>
-                    <td className="py-3 px-4">
+                    <td className="data px-4 py-3 font-bold text-ink">{log.machineId}</td>
+                    <td className="px-4 py-3">
                       {log.previousState && log.newState ? (
-                        <span className="text-[11px]">
-                          <span className="text-slate-400">{log.previousState}</span>
-                          <span className="mx-1 text-cyan-400">→</span>
-                          <span className="text-emerald-300 font-bold">{log.newState}</span>
+                        <span className="data text-[11px]">
+                          <span className="text-muted">{log.previousState}</span>
+                          <span className="mx-1 text-line">-&gt;</span>
+                          <span className="font-bold text-ink">{log.newState}</span>
                         </span>
                       ) : (
-                        <span className="text-slate-500">—</span>
+                        <span className="text-line">-</span>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-slate-300 font-sans max-w-xs truncate">
-                      {log.details}
-                    </td>
+                    <td className="max-w-xs truncate px-4 py-3 text-muted">{log.details}</td>
                   </tr>
                 ))
               )}

@@ -1,50 +1,123 @@
+@import './styles/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
-    @apply bg-slate-950 text-slate-100 antialiased;
+    @apply bg-canvas text-ink antialiased font-sans;
+    overflow-x: hidden;
+  }
+
+  #root {
+    min-height: 100vh;
+  }
+
+  /* Visible keyboard focus everywhere - required for WCAG AA navigation */
+  :focus-visible {
+    outline: 2px solid rgb(var(--c-accent));
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* Data reads better in mono tabular figures */
+  .data,
+  table,
+  input[type='number'] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background: rgb(var(--c-accent));
+    color: rgb(var(--c-accent-ink));
   }
 }
 
-.glass-panel {
-  background: rgba(30, 41, 59, 0.7);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
+@layer components {
+  /* ---- Panels: square, 1px border, no shadow ---- */
+  .panel {
+    @apply bg-surface border border-line;
+  }
 
-.glow-red {
-  box-shadow: 0 0 20px rgba(239, 68, 68, 0.25);
-}
+  .panel-h {
+    @apply flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-3 py-2;
+  }
 
-.glow-amber {
-  box-shadow: 0 0 20px rgba(245, 158, 11, 0.25);
-}
+  .panel-title {
+    @apply font-cond text-sm font-semibold uppercase tracking-wide text-ink;
+  }
 
-.glow-emerald {
-  box-shadow: 0 0 20px rgba(16, 185, 129, 0.25);
-}
+  .meta {
+    @apply font-mono text-[11px] text-muted;
+  }
 
-.glow-cyan {
-  box-shadow: 0 0 20px rgba(6, 182, 212, 0.25);
-}
+  .label {
+    @apply block font-cond text-[11px] font-semibold uppercase tracking-wider text-muted;
+  }
 
-/* Pulse keyframes for live LOTO safety lock */
-@keyframes lockPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.85; transform: scale(1.02); }
-}
+  /* ---- Buttons: uppercase condensed, square, 40px tall ---- */
+  .btn {
+    @apply inline-flex h-10 items-center justify-center gap-2 rounded-sm border border-line bg-panel px-3
+      font-cond text-xs font-semibold uppercase tracking-wide text-ink transition-colors
+      hover:bg-surface disabled:cursor-not-allowed disabled:opacity-40;
+  }
 
-.animate-lock-pulse {
-  animation: lockPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
+  .btn-primary {
+    @apply border-accent bg-accent text-accent-ink hover:bg-accent;
+  }
 
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+  .btn-danger {
+    @apply border-locked bg-locked text-white;
+  }
 
-.animate-fadeIn {
-  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  .btn-ghost {
+    @apply border-transparent bg-transparent text-muted hover:bg-panel hover:text-ink;
+  }
+
+  .btn-lg {
+    @apply h-14 px-4 text-sm;
+  }
+
+  .btn-block {
+    @apply w-full;
+  }
+
+  /* ---- Form fields ---- */
+  .field {
+    @apply w-full rounded-sm border border-line bg-inset px-3 py-2 text-sm text-ink placeholder-muted;
+  }
+
+  select.field {
+    @apply appearance-none pr-8;
+  }
+
+  /* ---- Status chip: colour is a swatch, meaning is always in the text ---- */
+  .chip {
+    @apply inline-flex h-7 items-center gap-2 rounded-sm border border-line bg-panel px-2
+      font-cond text-[11px] font-semibold uppercase tracking-wide text-ink;
+  }
+
+  .swatch {
+    @apply inline-block h-2.5 w-2.5 shrink-0 rounded-sm;
+  }
+
+  /* ---- Hazard stripe: locked banners + lock tag ONLY ---- */
+  .hazard {
+    background-image: repeating-linear-gradient(
+      45deg,
+      rgb(var(--c-accent)) 0 10px,
+      #0e0f11 10px 20px
+    );
+  }
+
+  /* Thin top rule used to signpost a section like a machine panel */
+  .rule-accent {
+    box-shadow: inset 3px 0 0 0 rgb(var(--c-accent));
+  }
 }

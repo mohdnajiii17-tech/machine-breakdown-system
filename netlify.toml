@@ -14,7 +14,7 @@
 # API requests route to the serverless function
 [[redirects]]
   from = "/api/*"
-  to = "/.netlify/functions/api/api/:splat"
+  to = "/.netlify/functions/api/:splat"
   status = 200
 
 # Single Page App routing fallback

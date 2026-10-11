@@ -10,6 +10,7 @@ const auditLogSchema = new mongoose.Schema({
     type: String, 
     required: true,
     enum: [
+      'MACHINE_REGISTERED',
       'BREAKDOWN_REPORTED',
       'SOFTWARE_LOCK_ENGAGED',
       'TECHNICIAN_RECOMMENDED',

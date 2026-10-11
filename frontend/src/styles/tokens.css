@@ -1,0 +1,54 @@
+/* ============================================================================
+   Design tokens - "Factory floor control panel + lockout tag"
+   Palette lives in CSS variables so every component reads from one source.
+   Values are space-separated RGB channels so Tailwind can apply opacity
+   modifiers (e.g. bg-locked/15).
+   ========================================================================= */
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --c-canvas: 14 15 17;   /* #0E0F11 page background          */
+  --c-surface: 23 25 28;  /* #17191C panels                    */
+  --c-panel: 28 31 35;    /* #1C1F23 raised panel headers      */
+  --c-inset: 10 11 13;    /* #0A0B0D inputs / wells            */
+  --c-line: 42 45 49;     /* #2A2D31 1px hard borders          */
+
+  /* Text */
+  --c-ink: 232 230 225;   /* #E8E6E1 primary text              */
+  --c-muted: 138 141 145; /* #8A8D91 secondary text            */
+
+  /* Accent - safety yellow (actions + hazard stripes only) */
+  --c-accent: 255 196 0;  /* #FFC400                           */
+  --c-accent-ink: 14 15 17; /* text on accent                  */
+
+  /* Status - used ONLY to convey state, never decoratively */
+  --c-locked: 229 50 45;   /* #E5322D locked out / danger      */
+  --c-repair: 234 168 58;  /* #EAA83A in repair (amber)        */
+  --c-inspect: 61 139 253; /* #3D8BFD awaiting inspection      */
+  --c-running: 47 191 113; /* #2FBF71 running / available      */
+}
+
+/* Light "paper" mode - off-white permit/paper stock */
+[data-theme='light'] {
+  color-scheme: light;
+
+  --c-canvas: 242 240 234; /* #F2F0EA */
+  --c-surface: 255 255 255; /* #FFFFFF */
+  --c-panel: 248 246 240;   /* #F8F6F0 */
+  --c-inset: 235 233 226;   /* #EBE9E2 */
+  --c-line: 202 199 190;    /* #CAC7BE */
+
+  --c-ink: 20 21 23;        /* #141517 */
+  --c-muted: 90 93 97;      /* #5A5D61 */
+
+  --c-accent: 255 196 0;    /* #FFC400 */
+  --c-accent-ink: 14 15 17;
+
+  --c-locked: 201 42 38;    /* #C92A26 */
+  --c-repair: 168 106 12;   /* #A86A0C */
+  --c-inspect: 37 99 235;   /* #2563EB */
+  --c-running: 18 138 78;   /* #128A4E */
+}
