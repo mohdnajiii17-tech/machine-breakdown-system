@@ -15,13 +15,22 @@ import notificationRoutes from './routes/notificationRoutes.js';
 const app = express();
 
 // Connect to PostgreSQL (or fall back to the in-memory demo store).
-try {
-  await initDb();
-} catch (err) {
-  console.error('[Startup] Database initialization failed:', err.message);
-  // Production must never silently run on the in-memory demo store.
-  if (IS_PRODUCTION) throw err;
-}
+// The connection starts immediately and requests wait for it via middleware:
+// a top-level await cannot be bundled for the Netlify serverless function.
+const dbReady = initDb();
+// Mark early failures as handled; each request still observes the rejection.
+dbReady.catch(() => {});
+
+app.use(async (req, res, next) => {
+  try {
+    await dbReady;
+    return next();
+  } catch (err) {
+    console.error('[Startup] Database initialization failed:', err.message);
+    // Production must never silently run on the in-memory demo store.
+    return next(err);
+  }
+});
 
 // CORS: restrict to configured origins in production. Same-origin requests
 // (Netlify frontend -> Netlify function) do not need CORS headers.
