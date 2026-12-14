@@ -1,20 +1,16 @@
 import express from 'express';
-import { fallbackStore, isMongoActive } from '../config/db.js';
-import SparePart from '../models/SparePart.js';
 import { authenticateToken } from '../middleware/auth.js';
+import * as sparePartsRepo from '../repositories/sparePartsRepo.js';
 
 const router = express.Router();
 
 // Get all spare parts
-router.get('/', authenticateToken, async (req, res) => {
+router.get('/', authenticateToken, async (req, res, next) => {
   try {
-    if (isMongoActive()) {
-      const parts = await SparePart.find().lean();
-      return res.json(parts);
-    }
-    return res.json(fallbackStore.spareParts);
+    const parts = await sparePartsRepo.findAll();
+    return res.json(parts);
   } catch (err) {
-    return res.json(fallbackStore.spareParts);
+    next(err);
   }
 });
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import SoftwareLotoBanner from './SoftwareLotoBanner';
 import MachineStatusBadge from './MachineStatusBadge';
 import ConfirmationModal from './ConfirmationModal';
@@ -21,6 +21,15 @@ export default function TechnicianJobCard({ jobCard, machine, breakdown }) {
   // Inline missing-part flag (replaces the old blocking browser prompt).
   const [showMissingPartInput, setShowMissingPartInput] = useState(false);
   const [missingPartReason, setMissingPartReason] = useState('');
+
+  // Keep local form state in sync when the server resets the card
+  // (for example, an inspector rejects the repair and the stage returns to ACTION).
+  useEffect(() => {
+    setActiveStage(jobCard?.jobStage || 'START');
+    setFindingsText(jobCard?.findingsText || '');
+    setActionTakenText(jobCard?.actionTakenText || '');
+    setChecklist(jobCard?.checklist || []);
+  }, [jobCard?.jobId, jobCard?.jobStage, jobCard?.updatedAt]);
 
   const handleToggleChecklist = (checkId) => {
     setChecklist(prev => prev.map(c => c.checkId === checkId ? { ...c, passed: !c.passed } : c));

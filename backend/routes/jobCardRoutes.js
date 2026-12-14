@@ -1,467 +1,712 @@
 import express from 'express';
-import { fallbackStore, isMongoActive } from '../config/db.js';
-import JobCard from '../models/JobCard.js';
-import Breakdown from '../models/Breakdown.js';
-import Machine from '../models/Machine.js';
-import SparePart from '../models/SparePart.js';
-import AuditLog from '../models/AuditLog.js';
-import User from '../models/User.js';
+import { withTransaction } from '../config/pg.js';
+import * as jobCardsRepo from '../repositories/jobCardsRepo.js';
+import * as breakdownsRepo from '../repositories/breakdownsRepo.js';
+import * as machinesRepo from '../repositories/machinesRepo.js';
+import * as sparePartsRepo from '../repositories/sparePartsRepo.js';
+import * as usersRepo from '../repositories/usersRepo.js';
+import * as auditLogsRepo from '../repositories/auditLogsRepo.js';
+import * as notificationsRepo from '../repositories/notificationsRepo.js';
 import { surfaceMachineHistory } from '../services/historyRetriever.js';
 import { isValidStateTransition, MACHINE_STATES } from '../services/stateMachineGuard.js';
-import { authenticateToken, requireRole } from '../middleware/auth.js';
+import { authenticateToken, requireRole, IS_PRODUCTION } from '../middleware/auth.js';
+import { makeId } from '../utils/ids.js';
+import { httpError } from '../utils/httpError.js';
 
 const router = express.Router();
 
+const VALID_STAGES = ['START', 'FINDING', 'ACTION', 'PARTS_USED', 'COMPLETED'];
+
+function ensureTechnicianOwnsJob(req, jobCard) {
+  if (req.user.role === 'TECHNICIAN' && jobCard.assignedTechnicianId !== req.user.userId) {
+    throw httpError(
+      403,
+      'NOT_ASSIGNED_TECHNICIAN',
+      'Only the technician assigned to this job card can update it.'
+    );
+  }
+}
+
+function expectedInspectionPin() {
+  if (process.env.INSPECTION_PIN) return String(process.env.INSPECTION_PIN);
+  return IS_PRODUCTION ? null : '1910';
+}
+
 // Get all job cards
-router.get('/', authenticateToken, async (req, res) => {
+router.get('/', authenticateToken, async (req, res, next) => {
   try {
-    if (isMongoActive()) {
-      const cards = await JobCard.find().sort({ createdAt: -1 }).lean();
-      return res.json(cards);
-    }
-    return res.json(fallbackStore.jobCards);
+    const cards = await jobCardsRepo.findAll();
+    return res.json(cards);
   } catch (err) {
-    return res.json(fallbackStore.jobCards);
+    next(err);
   }
 });
 
 // Assign Technician & Create Ready-Made Job Card (Supervisor)
-router.post('/assign', authenticateToken, requireRole(['SUPERVISOR', 'ADMIN']), async (req, res) => {
-  const { breakdownId, technicianId } = req.body;
+router.post('/assign', authenticateToken, requireRole(['SUPERVISOR', 'ADMIN']), async (req, res, next) => {
+  const { breakdownId, technicianId } = req.body || {};
 
   if (!breakdownId || !technicianId) {
-    return res.status(400).json({ error: 'MISSING_FIELDS', message: 'Breakdown ID and Technician ID are required.' });
-  }
-
-  let breakdown = null;
-  let machine = null;
-  let breakdownList = fallbackStore.breakdowns;
-  let jobCardsList = fallbackStore.jobCards;
-  let sparePartsList = fallbackStore.spareParts;
-
-  if (isMongoActive()) {
-    breakdown = await Breakdown.findOne({ breakdownId });
-    if (breakdown) machine = await Machine.findOne({ machineId: breakdown.machineId });
-  } else {
-    breakdown = fallbackStore.breakdowns.find(b => b.breakdownId === breakdownId);
-    if (breakdown) machine = fallbackStore.machines.find(m => m.machineId === breakdown.machineId);
-  }
-
-  if (!breakdown || !machine) {
-    return res.status(404).json({ error: 'NOT_FOUND', message: 'Breakdown or machine not found.' });
-  }
-
-  // Validate state transition: MAINTENANCE_LOCKED -> TECHNICIAN_ASSIGNED
-  if (!isValidStateTransition(machine.status, MACHINE_STATES.TECHNICIAN_ASSIGNED)) {
     return res.status(400).json({
-      error: 'INVALID_STATE_TRANSITION',
-      message: `Cannot assign technician while machine is in status '${machine.status}'.`
+      error: 'MISSING_FIELDS',
+      message: 'Breakdown ID and Technician ID are required.'
     });
   }
 
-  // Retrieve auto-surfaced history for ready-made job card
-  const history = surfaceMachineHistory(machine.machineId, breakdownList, jobCardsList, sparePartsList);
+  try {
+    const result = await withTransaction(async (tx) => {
+      const breakdown = await breakdownsRepo.findById(breakdownId, tx, true);
+      if (!breakdown) {
+        throw httpError(404, 'NOT_FOUND', 'Breakdown ticket not found.');
+      }
 
-  const jobId = `JOB-${Date.now().toString().slice(-6)}`;
+      const machine = await machinesRepo.findById(breakdown.machineId, tx, true);
+      if (!machine) {
+        throw httpError(404, 'NOT_FOUND', 'Machine not found.');
+      }
 
-  // Default suggested checklist items
-  const defaultChecklist = [
-    { checkId: 'CHK-01', label: 'Inspect physical & electrical safety isolation tags', passed: false },
-    { checkId: 'CHK-02', label: 'Perform diagnostic check for reported symptom', passed: false },
-    { checkId: 'CHK-03', label: 'Verify spare component compatibility & fitment', passed: false },
-    { checkId: 'CHK-04', label: 'Execute repair / part replacement procedure', passed: false },
-    { checkId: 'CHK-05', label: 'Conduct manual spindle/drive turn test', passed: false }
-  ];
+      const existingJob = await jobCardsRepo.findByBreakdown(breakdownId, tx);
+      if (existingJob) {
+        throw httpError(
+          409,
+          'ALREADY_ASSIGNED',
+          `Breakdown '${breakdownId}' already has a job card (${existingJob.jobId}).`
+        );
+      }
 
-  const newJobCard = {
-    jobId,
-    breakdownId,
-    machineId: machine.machineId,
-    assignedTechnicianId: technicianId,
-    assignedBySupervisorId: req.user.userId,
-    jobStage: 'START',
-    surfacedHistory: history,
-    checklist: defaultChecklist,
-    findingsText: '',
-    actionTakenText: '',
-    partsUsed: [],
-    partUnavailableFlag: false,
-    partUnavailableNotes: '',
-    supervisorInspection: {
-      conductedBy: null,
-      passed: false,
-      inspectionDate: null,
-      notes: '',
-      checklistResults: []
-    },
-    startTime: null,
-    completionTime: null,
-    createdAt: new Date()
-  };
+      if (machine.status !== MACHINE_STATES.MAINTENANCE_LOCKED) {
+        throw httpError(
+          400,
+          'INVALID_STATE_TRANSITION',
+          `Cannot assign a technician while the machine is in status '${machine.status}'.`
+        );
+      }
 
-  // Update Machine and Breakdown statuses
-  const oldStatus = machine.status;
-  machine.status = 'TECHNICIAN_ASSIGNED';
-  machine.activeLockTechnicianId = technicianId;
-  breakdown.status = 'ASSIGNED';
-  breakdown.assignedTechnicianId = technicianId;
+      if (!isValidStateTransition(machine.status, MACHINE_STATES.TECHNICIAN_ASSIGNED)) {
+        throw httpError(
+          400,
+          'INVALID_STATE_TRANSITION',
+          `Cannot assign a technician while the machine is in status '${machine.status}'.`
+        );
+      }
 
-  // Increment technician active workload count
-  if (!isMongoActive()) {
-    const tech = fallbackStore.users.find(u => u.userId === technicianId);
-    if (tech) tech.activeWorkloadCount = (tech.activeWorkloadCount || 0) + 1;
+      const technician = await usersRepo.findById(technicianId);
+      if (!technician || technician.role !== 'TECHNICIAN') {
+        throw httpError(400, 'INVALID_TECHNICIAN', 'Selected user is not a technician.');
+      }
+
+      const [breakdownList, jobCardsList, sparePartsList] = await Promise.all([
+        breakdownsRepo.findByMachine(machine.machineId, tx),
+        jobCardsRepo.findByMachine(machine.machineId, tx),
+        sparePartsRepo.findAll()
+      ]);
+
+      const history = surfaceMachineHistory(
+        machine.machineId,
+        breakdownList,
+        jobCardsList,
+        sparePartsList
+      );
+
+      const jobId = makeId('JOB');
+      const defaultChecklist = [
+        { checkId: 'CHK-01', label: 'Inspect physical & electrical safety isolation tags', passed: false },
+        { checkId: 'CHK-02', label: 'Perform diagnostic check for reported symptom', passed: false },
+        { checkId: 'CHK-03', label: 'Verify spare component compatibility & fitment', passed: false },
+        { checkId: 'CHK-04', label: 'Execute repair / part replacement procedure', passed: false },
+        { checkId: 'CHK-05', label: 'Conduct manual spindle/drive turn test', passed: false }
+      ];
+
+      let newJobCard = await jobCardsRepo.insert(
+        {
+          jobId,
+          breakdownId,
+          machineId: machine.machineId,
+          assignedTechnicianId: technicianId,
+          assignedBySupervisorId: req.user.userId,
+          jobStage: 'START',
+          surfacedHistory: history,
+          checklist: defaultChecklist,
+          findingsText: '',
+          actionTakenText: '',
+          partsUsed: [],
+          partUnavailableFlag: false,
+          partUnavailableNotes: '',
+          supervisorInspection: {
+            conductedBy: null,
+            passed: false,
+            inspectionDate: null,
+            notes: '',
+            checklistResults: []
+          },
+          startTime: null,
+          completionTime: null
+        },
+        tx
+      );
+
+      const oldStatus = machine.status;
+      const updatedMachine = await machinesRepo.update(
+        {
+          ...machine,
+          status: MACHINE_STATES.TECHNICIAN_ASSIGNED,
+          activeLockTechnicianId: technicianId
+        },
+        tx
+      );
+
+      const updatedBreakdown = await breakdownsRepo.update(
+        {
+          ...breakdown,
+          status: 'ASSIGNED',
+          assignedTechnicianId: technicianId
+        },
+        tx
+      );
+
+      await usersRepo.incrementWorkload(technicianId, 1, tx);
+
+      await auditLogsRepo.insert(
+        {
+          logId: makeId('AUD'),
+          actorUserId: req.user.userId,
+          actorName: req.user.name || 'Supervisor',
+          actorRole: req.user.role,
+          actionType: 'TECHNICIAN_ASSIGNED',
+          machineId: machine.machineId,
+          breakdownId,
+          previousState: oldStatus,
+          newState: MACHINE_STATES.TECHNICIAN_ASSIGNED,
+          details: `Assigned Technician '${technician.name}' to Job Card '${jobId}'.`
+        },
+        tx
+      );
+
+      await notificationsRepo.createForUserIds(
+        [technicianId],
+        {
+          type: 'TECHNICIAN_ASSIGNED',
+          title: 'New work order assigned',
+          message: `You were assigned to ${machine.machineId} (${breakdown.symptomLabel}). Job card ${jobId}.`,
+          machineId: machine.machineId,
+          breakdownId,
+          jobId
+        },
+        tx
+      );
+
+      return { jobCard: newJobCard, machineStatus: updatedMachine.status, breakdown: updatedBreakdown };
+    });
+
+    return res.status(201).json({
+      message: 'Technician assigned successfully. Job card generated.',
+      jobCard: result.jobCard,
+      machineStatus: result.machineStatus
+    });
+  } catch (err) {
+    next(err);
   }
-
-  const auditEntry = {
-    logId: `AUD-${Date.now().toString().slice(-6)}`,
-    timestamp: new Date(),
-    actorUserId: req.user.userId,
-    actorName: req.user.name || 'Supervisor',
-    actorRole: req.user.role,
-    actionType: 'TECHNICIAN_ASSIGNED',
-    machineId: machine.machineId,
-    breakdownId,
-    previousState: oldStatus,
-    newState: 'TECHNICIAN_ASSIGNED',
-    details: `Assigned Technician '${technicianId}' to Job Card '${jobId}'.`
-  };
-
-  if (isMongoActive()) {
-    await JobCard.create(newJobCard);
-    await machine.save();
-    await breakdown.save();
-    await User.updateOne({ userId: technicianId }, { $inc: { activeWorkloadCount: 1 } });
-    await AuditLog.create(auditEntry);
-  } else {
-    fallbackStore.jobCards.unshift(newJobCard);
-    fallbackStore.auditLogs.unshift(auditEntry);
-  }
-
-  return res.status(201).json({
-    message: 'Technician assigned successfully. Job card generated.',
-    jobCard: newJobCard,
-    machineStatus: machine.status
-  });
 });
 
 // Progress Job Card Stage (Technician)
 // Stages: START -> FINDING -> ACTION -> PARTS_USED -> COMPLETED
-router.put('/:jobId/stage', authenticateToken, requireRole(['TECHNICIAN', 'SUPERVISOR', 'ADMIN']), async (req, res) => {
+router.put('/:jobId/stage', authenticateToken, requireRole(['TECHNICIAN', 'SUPERVISOR', 'ADMIN']), async (req, res, next) => {
   const { jobId } = req.params;
-  const { stage, findingsText, actionTakenText, checklistResults } = req.body;
+  const { stage, findingsText, actionTakenText, checklistResults } = req.body || {};
 
-  let jobCard = null;
-  let machine = null;
-  let breakdown = null;
-
-  if (isMongoActive()) {
-    jobCard = await JobCard.findOne({ jobId });
-    if (jobCard) {
-      machine = await Machine.findOne({ machineId: jobCard.machineId });
-      breakdown = await Breakdown.findOne({ breakdownId: jobCard.breakdownId });
-    }
-  } else {
-    jobCard = fallbackStore.jobCards.find(j => j.jobId === jobId);
-    if (jobCard) {
-      machine = fallbackStore.machines.find(m => m.machineId === jobCard.machineId);
-      breakdown = fallbackStore.breakdowns.find(b => b.breakdownId === jobCard.breakdownId);
-    }
-  }
-
-  if (!jobCard || !machine) {
-    return res.status(404).json({ error: 'NOT_FOUND', message: 'Job card or machine not found.' });
-  }
-
-  const validStages = ['START', 'FINDING', 'ACTION', 'PARTS_USED', 'COMPLETED'];
-  if (!validStages.includes(stage)) {
+  if (!VALID_STAGES.includes(stage)) {
     return res.status(400).json({ error: 'INVALID_STAGE', message: `Invalid stage '${stage}'.` });
   }
 
-  // Update text findings & checklists if provided
-  if (findingsText !== undefined) jobCard.findingsText = findingsText;
-  if (actionTakenText !== undefined) jobCard.actionTakenText = actionTakenText;
-  if (Array.isArray(checklistResults)) {
-    jobCard.checklist = checklistResults;
+  try {
+    const result = await withTransaction(async (tx) => {
+      const jobCard = await jobCardsRepo.findById(jobId, tx, true);
+      if (!jobCard) {
+        throw httpError(404, 'NOT_FOUND', 'Job card not found.');
+      }
+
+      const machine = await machinesRepo.findById(jobCard.machineId, tx, true);
+      if (!machine) {
+        throw httpError(404, 'NOT_FOUND', 'Machine not found.');
+      }
+
+      const breakdown = await breakdownsRepo.findById(jobCard.breakdownId, tx);
+      ensureTechnicianOwnsJob(req, jobCard);
+
+      // A completed job can only be re-completed (idempotent). It cannot be
+      // moved backwards by the technician after inspection was requested.
+      if (jobCard.jobStage === 'COMPLETED' && stage !== 'COMPLETED') {
+        throw httpError(
+          400,
+          'JOB_ALREADY_COMPLETED',
+          'This job is already completed and awaiting inspection. It cannot be moved backwards.'
+        );
+      }
+
+      if (findingsText !== undefined) jobCard.findingsText = findingsText;
+      if (actionTakenText !== undefined) jobCard.actionTakenText = actionTakenText;
+      if (Array.isArray(checklistResults)) jobCard.checklist = checklistResults;
+
+      const oldMachineStatus = machine.status;
+      let nextMachineStatus = machine.status;
+      let noChange = false;
+
+      if (stage !== 'COMPLETED') {
+        if (machine.status === MACHINE_STATES.TECHNICIAN_ASSIGNED) {
+          if (!isValidStateTransition(machine.status, MACHINE_STATES.UNDER_MAINTENANCE)) {
+            throw httpError(400, 'INVALID_STATE_TRANSITION', `Cannot start work from status '${machine.status}'.`);
+          }
+          nextMachineStatus = MACHINE_STATES.UNDER_MAINTENANCE;
+          jobCard.startTime = jobCard.startTime || new Date();
+          if (breakdown) breakdown.status = 'IN_PROGRESS';
+        } else if (machine.status === MACHINE_STATES.UNDER_MAINTENANCE) {
+          nextMachineStatus = MACHINE_STATES.UNDER_MAINTENANCE;
+        } else {
+          throw httpError(
+            400,
+            'INVALID_STATE_TRANSITION',
+            `Cannot update the job while the machine is in status '${machine.status}'.`
+          );
+        }
+      } else {
+        if (
+          jobCard.jobStage === 'COMPLETED' &&
+          machine.status === MACHINE_STATES.INSPECTION_REQUIRED
+        ) {
+          // Idempotent re-submission.
+          noChange = true;
+          jobCard.jobStage = 'COMPLETED';
+        } else {
+          if (machine.status === MACHINE_STATES.TECHNICIAN_ASSIGNED) {
+            if (!isValidStateTransition(machine.status, MACHINE_STATES.UNDER_MAINTENANCE)) {
+              throw httpError(400, 'INVALID_STATE_TRANSITION', `Cannot complete work from status '${machine.status}'.`);
+            }
+            if (!isValidStateTransition(MACHINE_STATES.UNDER_MAINTENANCE, MACHINE_STATES.REPAIR_COMPLETED)) {
+              throw httpError(400, 'INVALID_STATE_TRANSITION', 'Repair-completed transition is not allowed.');
+            }
+          } else if (machine.status === MACHINE_STATES.UNDER_MAINTENANCE) {
+            if (!isValidStateTransition(machine.status, MACHINE_STATES.REPAIR_COMPLETED)) {
+              throw httpError(400, 'INVALID_STATE_TRANSITION', `Cannot complete work from status '${machine.status}'.`);
+            }
+          } else {
+            throw httpError(
+              400,
+              'INVALID_STATE_TRANSITION',
+              `Cannot complete work while the machine is in status '${machine.status}'.`
+            );
+          }
+
+          if (!isValidStateTransition(MACHINE_STATES.REPAIR_COMPLETED, MACHINE_STATES.INSPECTION_REQUIRED)) {
+            throw httpError(400, 'INVALID_STATE_TRANSITION', 'Inspection-required transition is not allowed.');
+          }
+
+          nextMachineStatus = MACHINE_STATES.INSPECTION_REQUIRED;
+          jobCard.jobStage = 'COMPLETED';
+          jobCard.startTime = jobCard.startTime || new Date();
+          jobCard.completionTime = new Date();
+          if (breakdown) breakdown.status = 'PENDING_INSPECTION';
+        }
+      }
+
+      const updatedJobCard = await jobCardsRepo.update(jobCard, tx);
+      const updatedMachine =
+        nextMachineStatus === oldMachineStatus
+          ? machine
+          : await machinesRepo.update({ ...machine, status: nextMachineStatus }, tx);
+
+      if (breakdown) {
+        await breakdownsRepo.update(breakdown, tx);
+      }
+
+      if (!noChange) {
+        await auditLogsRepo.insert(
+          {
+            logId: makeId('AUD'),
+            actorUserId: req.user.userId,
+            actorName: req.user.name || 'Technician',
+            actorRole: req.user.role,
+            actionType: 'JOB_STAGE_UPDATED',
+            machineId: machine.machineId,
+            breakdownId: jobCard.breakdownId,
+            previousState: oldMachineStatus,
+            newState: nextMachineStatus,
+            details: `Job Card '${jobId}' moved to stage '${stage}'. Machine status set to '${nextMachineStatus}'.`
+          },
+          tx
+        );
+      }
+
+      if (stage === 'COMPLETED' && !noChange) {
+        await notificationsRepo.createForRoles(
+          ['INSPECTOR'],
+          {
+            type: 'REPAIR_COMPLETED',
+            title: 'Inspection required',
+            message: `Repair completed on ${machine.machineId} (job ${jobId}). Please perform the pre-restart safety inspection.`,
+            machineId: machine.machineId,
+            breakdownId: jobCard.breakdownId,
+            jobId
+          },
+          tx
+        );
+      }
+
+      return { jobCard: updatedJobCard, machineStatus: nextMachineStatus, noChange };
+    });
+
+    return res.json({
+      message: result.noChange
+        ? 'Job is already completed and awaiting inspection.'
+        : `Job stage updated to '${stage}'.`,
+      jobCard: result.jobCard,
+      machineStatus: result.machineStatus
+    });
+  } catch (err) {
+    next(err);
   }
-
-  const oldMachineStatus = machine.status;
-  jobCard.jobStage = stage;
-
-  // Handle Machine state transitions based on stage
-  if (stage === 'START' || stage === 'FINDING' || stage === 'ACTION' || stage === 'PARTS_USED') {
-    if (machine.status === 'TECHNICIAN_ASSIGNED') {
-      machine.status = 'UNDER_MAINTENANCE';
-      jobCard.startTime = jobCard.startTime || new Date();
-      if (breakdown) breakdown.status = 'IN_PROGRESS';
-    }
-  } else if (stage === 'COMPLETED') {
-    machine.status = 'INSPECTION_REQUIRED'; // Ready for Supervisor 5-point inspection
-    jobCard.completionTime = new Date();
-    if (breakdown) breakdown.status = 'PENDING_INSPECTION';
-  }
-
-  const auditEntry = {
-    logId: `AUD-${Date.now().toString().slice(-6)}`,
-    timestamp: new Date(),
-    actorUserId: req.user.userId,
-    actorName: req.user.name || 'Technician',
-    actorRole: req.user.role,
-    actionType: stage === 'COMPLETED' ? 'JOB_STAGE_UPDATED' : 'JOB_STAGE_UPDATED',
-    machineId: machine.machineId,
-    breakdownId: jobCard.breakdownId,
-    previousState: oldMachineStatus,
-    newState: machine.status,
-    details: `Job Card '${jobId}' moved to stage '${stage}'. Machine status set to '${machine.status}'.`
-  };
-
-  if (isMongoActive()) {
-    await jobCard.save();
-    await machine.save();
-    if (breakdown) await breakdown.save();
-    await AuditLog.create(auditEntry);
-  } else {
-    fallbackStore.auditLogs.unshift(auditEntry);
-  }
-
-  return res.json({
-    message: `Job stage updated to '${stage}'.`,
-    jobCard,
-    machineStatus: machine.status
-  });
 });
 
 // Log Spare Part Usage on Job Card
-router.post('/:jobId/spare-part', authenticateToken, requireRole(['TECHNICIAN', 'SUPERVISOR', 'ADMIN']), async (req, res) => {
+router.post('/:jobId/spare-part', authenticateToken, requireRole(['TECHNICIAN', 'SUPERVISOR', 'ADMIN']), async (req, res, next) => {
   const { jobId } = req.params;
-  const { partId, quantity = 1 } = req.body;
+  const { partId } = req.body || {};
+  const quantity = Number(req.body?.quantity ?? 1);
 
-  let jobCard = null;
-  let part = null;
-
-  if (isMongoActive()) {
-    jobCard = await JobCard.findOne({ jobId });
-    part = await SparePart.findOne({ partId });
-  } else {
-    jobCard = fallbackStore.jobCards.find(j => j.jobId === jobId);
-    part = fallbackStore.spareParts.find(p => p.partId === partId);
+  if (!partId) {
+    return res.status(400).json({ error: 'MISSING_FIELDS', message: 'Part ID is required.' });
+  }
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    return res.status(400).json({ error: 'INVALID_QUANTITY', message: 'Quantity must be a positive integer.' });
   }
 
-  if (!jobCard || !part) {
-    return res.status(404).json({ error: 'NOT_FOUND', message: 'Job card or spare part not found.' });
-  }
+  try {
+    const result = await withTransaction(async (tx) => {
+      const jobCard = await jobCardsRepo.findById(jobId, tx, true);
+      if (!jobCard) {
+        throw httpError(404, 'NOT_FOUND', 'Job card not found.');
+      }
+      ensureTechnicianOwnsJob(req, jobCard);
 
-  if (part.currentStock < quantity) {
-    return res.status(400).json({
-      error: 'INSUFFICIENT_STOCK',
-      message: `Requested quantity (${quantity}) exceeds current warehouse stock (${part.currentStock}).`
+      const part = await sparePartsRepo.findById(partId, tx, true);
+      if (!part) {
+        throw httpError(404, 'NOT_FOUND', 'Spare part not found.');
+      }
+
+      if (part.currentStock < quantity) {
+        throw httpError(
+          400,
+          'INSUFFICIENT_STOCK',
+          `Requested quantity (${quantity}) exceeds current warehouse stock (${part.currentStock}).`
+        );
+      }
+
+      const updatedPart = await sparePartsRepo.update(
+        { ...part, currentStock: part.currentStock - quantity },
+        tx
+      );
+
+      jobCard.partsUsed = [
+        ...(jobCard.partsUsed || []),
+        { partId: part.partId, partName: part.name, quantity }
+      ];
+      const updatedJobCard = await jobCardsRepo.update(jobCard, tx);
+
+      await auditLogsRepo.insert(
+        {
+          logId: makeId('AUD'),
+          actorUserId: req.user.userId,
+          actorName: req.user.name || 'Technician',
+          actorRole: req.user.role,
+          actionType: 'SPARE_PART_USED',
+          machineId: jobCard.machineId,
+          breakdownId: jobCard.breakdownId,
+          details: `Deducted ${quantity}x '${part.name}' for Job '${jobId}'. Remaining stock: ${updatedPart.currentStock}.`
+        },
+        tx
+      );
+
+      return { part: updatedPart, jobCard: updatedJobCard };
     });
+
+    return res.json({
+      message: `Used ${quantity}x ${result.part.name}. Stock updated.`,
+      sparePart: result.part,
+      jobCardPartsUsed: result.jobCard.partsUsed
+    });
+  } catch (err) {
+    next(err);
   }
-
-  // Deduct stock
-  part.currentStock -= quantity;
-
-  // Add to job card parts used list
-  jobCard.partsUsed.push({
-    partId: part.partId,
-    partName: part.name,
-    quantity
-  });
-
-  const auditEntry = {
-    logId: `AUD-${Date.now().toString().slice(-6)}`,
-    timestamp: new Date(),
-    actorUserId: req.user.userId,
-    actorName: req.user.name || 'Technician',
-    actorRole: req.user.role,
-    actionType: 'SPARE_PART_USED',
-    machineId: jobCard.machineId,
-    breakdownId: jobCard.breakdownId,
-    details: `Deducted ${quantity}x '${part.name}' for Job '${jobId}'. Remaining stock: ${part.currentStock}.`
-  };
-
-  if (isMongoActive()) {
-    await jobCard.save();
-    await part.save();
-    await AuditLog.create(auditEntry);
-  } else {
-    fallbackStore.auditLogs.unshift(auditEntry);
-  }
-
-  return res.json({
-    message: `Used ${quantity}x ${part.name}. Stock updated.`,
-    sparePart: part,
-    jobCardPartsUsed: jobCard.partsUsed
-  });
 });
 
 // Flag Missing/Unavailable Spare Part Delay
-router.post('/:jobId/flag-unavailable-part', authenticateToken, requireRole(['TECHNICIAN', 'SUPERVISOR', 'ADMIN']), async (req, res) => {
+router.post('/:jobId/flag-unavailable-part', authenticateToken, requireRole(['TECHNICIAN', 'SUPERVISOR', 'ADMIN']), async (req, res, next) => {
   const { jobId } = req.params;
-  const { notes } = req.body;
+  const { notes } = req.body || {};
 
-  let jobCard = null;
-  if (isMongoActive()) {
-    jobCard = await JobCard.findOne({ jobId });
-  } else {
-    jobCard = fallbackStore.jobCards.find(j => j.jobId === jobId);
-  }
-
-  if (!jobCard) {
-    return res.status(404).json({ error: 'NOT_FOUND', message: 'Job card not found.' });
-  }
-
-  jobCard.partUnavailableFlag = true;
-  jobCard.partUnavailableNotes = notes || 'Required spare part out of stock in warehouse.';
-
-  const auditEntry = {
-    logId: `AUD-${Date.now().toString().slice(-6)}`,
-    timestamp: new Date(),
-    actorUserId: req.user.userId,
-    actorName: req.user.name,
-    actorRole: req.user.role,
-    actionType: 'PART_UNAVAILABLE_FLAGGED',
-    machineId: jobCard.machineId,
-    breakdownId: jobCard.breakdownId,
-    details: `FLAGGED DELAY: Missing spare part noted on Job Card '${jobId}': ${jobCard.partUnavailableNotes}`
-  };
-
-  if (isMongoActive()) {
-    await jobCard.save();
-    await AuditLog.create(auditEntry);
-  } else {
-    fallbackStore.auditLogs.unshift(auditEntry);
-  }
-
-  return res.json({
-    message: 'Part unavailability flagged. Supervisor notified on Exception Dashboard.',
-    jobCard
-  });
-});
-
-// Supervisor 5-Point Pre-Restart Safety Inspection & Software Lock Release Authorization
-router.post('/:jobId/supervisor-inspection', authenticateToken, requireRole(['SUPERVISOR', 'ADMIN']), async (req, res) => {
-  const { jobId } = req.params;
-  const { passed, notes, checklistResults, supervisorPin } = req.body;
-
-  let jobCard = null;
-  let machine = null;
-  let breakdown = null;
-
-  if (isMongoActive()) {
-    jobCard = await JobCard.findOne({ jobId });
-    if (jobCard) {
-      machine = await Machine.findOne({ machineId: jobCard.machineId });
-      breakdown = await Breakdown.findOne({ breakdownId: jobCard.breakdownId });
-    }
-  } else {
-    jobCard = fallbackStore.jobCards.find(j => j.jobId === jobId);
-    if (jobCard) {
-      machine = fallbackStore.machines.find(m => m.machineId === jobCard.machineId);
-      breakdown = fallbackStore.breakdowns.find(b => b.breakdownId === jobCard.breakdownId);
-    }
-  }
-
-  if (!jobCard || !machine) {
-    return res.status(404).json({ error: 'NOT_FOUND', message: 'Job card or machine not found.' });
-  }
-
-  // Update Inspection fields
-  jobCard.supervisorInspection = {
-    conductedBy: req.user.name || req.user.userId,
-    passed: Boolean(passed),
-    inspectionDate: new Date(),
-    notes: notes || '',
-    checklistResults: checklistResults || []
-  };
-
-  const oldMachineStatus = machine.status;
-
-  if (passed) {
-    // Release Software Maintenance Lock & Restore Machine to AVAILABLE
-    machine.status = 'AVAILABLE';
-    machine.digitalLockActive = false;
-    machine.activeLockId = null;
-    machine.activeLockTimestamp = null;
-    machine.activeLockTechnicianId = null;
-    machine.lastMaintenanceDate = new Date();
-    
-    if (breakdown) breakdown.status = 'CLOSED';
-
-    // Decrement technician active workload
-    if (!isMongoActive()) {
-      const tech = fallbackStore.users.find(u => u.userId === jobCard.assignedTechnicianId);
-      if (tech && tech.activeWorkloadCount > 0) {
-        tech.activeWorkloadCount -= 1;
+  try {
+    const jobCard = await withTransaction(async (tx) => {
+      const card = await jobCardsRepo.findById(jobId, tx, true);
+      if (!card) {
+        throw httpError(404, 'NOT_FOUND', 'Job card not found.');
       }
-    } else {
-      await User.updateOne(
-        { userId: jobCard.assignedTechnicianId, activeWorkloadCount: { $gt: 0 } }, 
-        { $inc: { activeWorkloadCount: -1 } }
+      ensureTechnicianOwnsJob(req, card);
+
+      card.partUnavailableFlag = true;
+      card.partUnavailableNotes = notes || 'Required spare part out of stock in warehouse.';
+      const updated = await jobCardsRepo.update(card, tx);
+
+      await auditLogsRepo.insert(
+        {
+          logId: makeId('AUD'),
+          actorUserId: req.user.userId,
+          actorName: req.user.name || 'Technician',
+          actorRole: req.user.role,
+          actionType: 'PART_UNAVAILABLE_FLAGGED',
+          machineId: card.machineId,
+          breakdownId: card.breakdownId,
+          details: `FLAGGED DELAY: Missing spare part noted on Job Card '${jobId}': ${updated.partUnavailableNotes}`
+        },
+        tx
       );
-    }
 
-    const auditEntry = {
-      logId: `AUD-${Date.now().toString().slice(-6)}`,
-      timestamp: new Date(),
-      actorUserId: req.user.userId,
-      actorName: req.user.name || 'Supervisor',
-      actorRole: req.user.role,
-      actionType: 'SOFTWARE_LOCK_RELEASED',
-      machineId: machine.machineId,
-      breakdownId: jobCard.breakdownId,
-      previousState: oldMachineStatus,
-      newState: 'AVAILABLE',
-      details: `5-Point Pre-Restart Safety Inspection PASSED. Software maintenance lock released. Machine '${machine.machineId}' restored to AVAILABLE.`
-    };
-
-    if (isMongoActive()) {
-      await jobCard.save();
-      await machine.save();
-      if (breakdown) await breakdown.save();
-      await AuditLog.create(auditEntry);
-    } else {
-      fallbackStore.auditLogs.unshift(auditEntry);
-    }
+      return updated;
+    });
 
     return res.json({
-      message: `Safety Inspection Passed! Software Lock released. Machine '${machine.machineId}' is now OPERATIONAL.`,
-      machineStatus: 'AVAILABLE',
-      digitalLockActive: false
+      message: 'Part unavailability flagged. Supervisor notified on Exception Dashboard.',
+      jobCard
     });
-  } else {
-    // Rejection / Re-work required
-    machine.status = 'UNDER_MAINTENANCE';
-    if (breakdown) breakdown.status = 'IN_PROGRESS';
-
-    const auditEntry = {
-      logId: `AUD-${Date.now().toString().slice(-6)}`,
-      timestamp: new Date(),
-      actorUserId: req.user.userId,
-      actorName: req.user.name,
-      actorRole: req.user.role,
-      actionType: 'SAFETY_INSPECTION_REJECTED',
-      machineId: machine.machineId,
-      breakdownId: jobCard.breakdownId,
-      previousState: oldMachineStatus,
-      newState: 'UNDER_MAINTENANCE',
-      details: `Safety Inspection REJECTED by Supervisor: ${notes}. Returned to UNDER_MAINTENANCE.`
-    };
-
-    if (isMongoActive()) {
-      await jobCard.save();
-      await machine.save();
-      if (breakdown) await breakdown.save();
-      await AuditLog.create(auditEntry);
-    } else {
-      fallbackStore.auditLogs.unshift(auditEntry);
-    }
-
-    return res.json({
-      message: 'Safety Inspection Failed. Sent back for re-work.',
-      machineStatus: 'UNDER_MAINTENANCE',
-      digitalLockActive: true
-    });
+  } catch (err) {
+    next(err);
   }
 });
+
+// Pre-Restart Safety Inspection & Software Lock Release (INSPECTOR / ADMIN only)
+async function handleInspection(req, res, next) {
+  const { jobId } = req.params;
+  const { passed, notes, checklistResults, supervisorPin } = req.body || {};
+
+  const expectedPin = expectedInspectionPin();
+  if (!expectedPin) {
+    return res.status(503).json({
+      error: 'INSPECTION_PIN_NOT_CONFIGURED',
+      message: 'INSPECTION_PIN must be configured in production before inspections can be performed.'
+    });
+  }
+
+  if (String(supervisorPin || '') !== expectedPin) {
+    return res.status(403).json({
+      error: 'INVALID_INSPECTION_PIN',
+      message: 'The inspection PIN is invalid.'
+    });
+  }
+
+  const checklist = Array.isArray(checklistResults) ? checklistResults : [];
+  if (passed && (checklist.length === 0 || !checklist.every((item) => item.verified === true))) {
+    return res.status(400).json({
+      error: 'INCOMPLETE_CHECKLIST',
+      message: 'Every safety checklist item must be verified before the inspection can pass.'
+    });
+  }
+
+  try {
+    const result = await withTransaction(async (tx) => {
+      const jobCard = await jobCardsRepo.findById(jobId, tx, true);
+      if (!jobCard) {
+        throw httpError(404, 'NOT_FOUND', 'Job card not found.');
+      }
+
+      const machine = await machinesRepo.findById(jobCard.machineId, tx, true);
+      if (!machine) {
+        throw httpError(404, 'NOT_FOUND', 'Machine not found.');
+      }
+
+      const breakdown = await breakdownsRepo.findById(jobCard.breakdownId, tx);
+
+      // The technician who performed the repair can never approve it,
+      // even if they also hold an inspector or admin role.
+      if (jobCard.assignedTechnicianId === req.user.userId) {
+        throw httpError(
+          403,
+          'SELF_APPROVAL_FORBIDDEN',
+          'The technician who performed this repair cannot approve their own work.'
+        );
+      }
+
+      if (machine.status !== MACHINE_STATES.INSPECTION_REQUIRED) {
+        throw httpError(
+          400,
+          'INVALID_STATE_TRANSITION',
+          `Inspection cannot be recorded while the machine is in status '${machine.status}'.`
+        );
+      }
+
+      const oldStatus = machine.status;
+      const inspectionRecord = {
+        conductedBy: req.user.name || req.user.userId,
+        passed: Boolean(passed),
+        inspectionDate: new Date(),
+        notes: notes || '',
+        checklistResults: checklist
+      };
+
+      let nextStatus;
+      let updatedJobCard;
+      let updatedBreakdown = breakdown;
+
+      if (passed) {
+        if (!isValidStateTransition(machine.status, MACHINE_STATES.INSPECTION_APPROVED) ||
+            !isValidStateTransition(MACHINE_STATES.INSPECTION_APPROVED, MACHINE_STATES.AVAILABLE)) {
+          throw httpError(400, 'INVALID_STATE_TRANSITION', 'Inspection approval transition is not allowed.');
+        }
+
+        jobCard.supervisorInspection = inspectionRecord;
+        updatedJobCard = await jobCardsRepo.update(jobCard, tx);
+
+        const releasedMachine = await machinesRepo.update(
+          {
+            ...machine,
+            status: MACHINE_STATES.AVAILABLE,
+            digitalLockActive: false,
+            activeLockId: null,
+            activeLockTimestamp: null,
+            activeLockTechnicianId: null,
+            lastMaintenanceDate: new Date()
+          },
+          tx
+        );
+
+        if (breakdown) {
+          updatedBreakdown = await breakdownsRepo.update({ ...breakdown, status: 'CLOSED' }, tx);
+        }
+
+        await usersRepo.incrementWorkload(jobCard.assignedTechnicianId, -1, tx);
+
+        await auditLogsRepo.insert(
+          {
+            logId: makeId('AUD'),
+            actorUserId: req.user.userId,
+            actorName: req.user.name || 'Inspector',
+            actorRole: req.user.role,
+            actionType: 'SAFETY_INSPECTION_PASSED',
+            machineId: machine.machineId,
+            breakdownId: jobCard.breakdownId,
+            previousState: oldStatus,
+            newState: MACHINE_STATES.INSPECTION_APPROVED,
+            details: `5-point pre-restart safety inspection PASSED by ${req.user.role}. ${notes || ''}`.trim()
+          },
+          tx
+        );
+
+        await auditLogsRepo.insert(
+          {
+            logId: makeId('AUD'),
+            actorUserId: req.user.userId,
+            actorName: req.user.name || 'Inspector',
+            actorRole: req.user.role,
+            actionType: 'SOFTWARE_LOCK_RELEASED',
+            machineId: machine.machineId,
+            breakdownId: jobCard.breakdownId,
+            previousState: MACHINE_STATES.INSPECTION_APPROVED,
+            newState: MACHINE_STATES.AVAILABLE,
+            details: `Software maintenance lock released. Machine '${machine.machineId}' restored to AVAILABLE.`
+          },
+          tx
+        );
+
+        await notificationsRepo.createForUserIds(
+          [jobCard.assignedTechnicianId, jobCard.assignedBySupervisorId],
+          {
+            type: 'INSPECTION_PASSED',
+            title: 'Inspection passed — machine released',
+            message: `${machine.machineId} passed inspection and is back in Running state. Job ${jobId}.`,
+            machineId: machine.machineId,
+            breakdownId: jobCard.breakdownId,
+            jobId
+          },
+          tx
+        );
+
+        nextStatus = releasedMachine.status;
+      } else {
+        if (!isValidStateTransition(machine.status, MACHINE_STATES.UNDER_MAINTENANCE)) {
+          throw httpError(400, 'INVALID_STATE_TRANSITION', 'Inspection rejection transition is not allowed.');
+        }
+
+        jobCard.supervisorInspection = inspectionRecord;
+        jobCard.jobStage = 'ACTION';
+        jobCard.completionTime = null;
+        updatedJobCard = await jobCardsRepo.update(jobCard, tx);
+
+        const reworkMachine = await machinesRepo.update(
+          { ...machine, status: MACHINE_STATES.UNDER_MAINTENANCE },
+          tx
+        );
+
+        if (breakdown) {
+          updatedBreakdown = await breakdownsRepo.update({ ...breakdown, status: 'IN_PROGRESS' }, tx);
+        }
+
+        await auditLogsRepo.insert(
+          {
+            logId: makeId('AUD'),
+            actorUserId: req.user.userId,
+            actorName: req.user.name || 'Inspector',
+            actorRole: req.user.role,
+            actionType: 'SAFETY_INSPECTION_REJECTED',
+            machineId: machine.machineId,
+            breakdownId: jobCard.breakdownId,
+            previousState: oldStatus,
+            newState: MACHINE_STATES.UNDER_MAINTENANCE,
+            details: `Safety inspection REJECTED by ${req.user.role}: ${notes || 'Re-work required.'} Returned to UNDER_MAINTENANCE.`
+          },
+          tx
+        );
+
+        await notificationsRepo.createForUserIds(
+          [jobCard.assignedTechnicianId, jobCard.assignedBySupervisorId],
+          {
+            type: 'INSPECTION_REJECTED',
+            title: 'Inspection rejected — re-work required',
+            message: `${machine.machineId} failed inspection. ${notes || 'Re-work required.'} Job ${jobId}.`,
+            machineId: machine.machineId,
+            breakdownId: jobCard.breakdownId,
+            jobId
+          },
+          tx
+        );
+
+        nextStatus = reworkMachine.status;
+      }
+
+      return { machineStatus: nextStatus, jobCard: updatedJobCard, breakdown: updatedBreakdown };
+    });
+
+    return res.json({
+      message: passed
+        ? `Safety Inspection Passed! Software Lock released. Machine '${result.jobCard.machineId}' is now OPERATIONAL.`
+        : 'Safety Inspection Failed. Sent back for re-work.',
+      machineStatus: result.machineStatus,
+      digitalLockActive: result.machineStatus !== MACHINE_STATES.AVAILABLE
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+router.post(
+  '/:jobId/supervisor-inspection',
+  authenticateToken,
+  requireRole(['INSPECTOR', 'ADMIN']),
+  handleInspection
+);
+
+// Alias with the role-neutral name.
+router.post(
+  '/:jobId/inspection',
+  authenticateToken,
+  requireRole(['INSPECTOR', 'ADMIN']),
+  handleInspection
+);
 
 export default router;

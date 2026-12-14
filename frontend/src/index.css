@@ -88,6 +88,21 @@
     @apply w-full;
   }
 
+  /* ---- Touch sizing: 56px targets for gloved hands on the floor ----
+     Mobile-first, so the large target is the default and the dense
+     control-panel sizing only kicks in from the sm breakpoint up. */
+  .btn-touch {
+    @apply h-14 gap-2 px-4 text-sm sm:h-10 sm:px-3 sm:text-xs;
+  }
+
+  .field-touch {
+    @apply h-14 sm:h-10;
+  }
+
+  .chip-touch {
+    @apply h-14 px-3 text-xs sm:h-8 sm:px-2 sm:text-[11px];
+  }
+
   /* ---- Form fields ---- */
   .field {
     @apply w-full rounded-sm border border-line bg-inset px-3 py-2 text-sm text-ink placeholder-muted;

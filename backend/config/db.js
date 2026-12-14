@@ -8,7 +8,8 @@ export const fallbackStore = {
   breakdowns: [...SEED_HISTORICAL_BREAKDOWNS],
   jobCards: [],
   spareParts: [...SEED_SPARE_PARTS],
-  auditLogs: []
+  auditLogs: [],
+  notifications: []
 };
 
 let isConnectedToMongo = false;

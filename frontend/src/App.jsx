@@ -3,24 +3,92 @@ import Navbar, { NAV_BY_ROLE } from './components/Navbar';
 import OperatorView from './components/OperatorView';
 import TechnicianView from './components/TechnicianView';
 import SupervisorView from './components/SupervisorView';
+import InspectorView from './components/InspectorView';
 import MachineHealthSummary from './components/MachineHealthSummary';
+import MachineHistoryView from './components/MachineHistoryView';
 import AuditLogView from './components/AuditLogView';
+import LoginView from './components/LoginView';
 import NotFoundView from './components/NotFoundView';
 import PrivacyPolicyView from './components/PrivacyPolicyView';
 import TermsView from './components/TermsView';
 import { useAuth, AuthProvider } from './context/AuthContext';
 
+// Lightweight hash routing: the SPA is one page, but each role gets a
+// dashboard URL (#/dashboard/operator, ...) so routes can be guarded.
+const ROLE_SLUGS = {
+  OPERATOR: 'operator',
+  TECHNICIAN: 'technician',
+  SUPERVISOR: 'supervisor',
+  INSPECTOR: 'inspector',
+  ADMIN: 'admin',
+};
+
+const SLUG_ROLES = Object.fromEntries(
+  Object.entries(ROLE_SLUGS).map(([role, slug]) => [slug, role])
+);
+
+function readRoute() {
+  const raw = window.location.hash.replace(/^#\/?/, '').toLowerCase();
+  const [section, slug] = raw.split('/');
+  if (section === 'dashboard') {
+    return { name: 'dashboard', role: SLUG_ROLES[slug] || null };
+  }
+  return { name: 'login' };
+}
+
 function MainLayout() {
-  const { currentUser } = useAuth();
+  const { currentUser, authReady, logout } = useAuth();
   const [activeTab, setActiveTab] = useState('WORKFLOW');
+  const [route, setRoute] = useState(readRoute);
+
+  // Keep the route in sync with browser back/forward and manual edits.
+  useEffect(() => {
+    const onHashChange = () => setRoute(readRoute());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Route guard: unauthenticated users land on the login page, and an
+  // authenticated user can only stay on their own role's dashboard.
+  useEffect(() => {
+    if (!authReady) return;
+
+    const replaceHash = (hash) => {
+      if (window.location.hash !== hash) {
+        window.history.replaceState(null, '', hash);
+      }
+      setRoute(readRoute());
+    };
+
+    if (!currentUser) {
+      if (route.name !== 'login') replaceHash('#/login');
+      return;
+    }
+
+    const ownHash = `#/dashboard/${ROLE_SLUGS[currentUser.role] || 'operator'}`;
+    if (route.name !== 'dashboard' || route.role !== currentUser.role) {
+      replaceHash(ownHash);
+    }
+  }, [authReady, currentUser, route]);
+
+  // Never render a dashboard for a role the app does not know.
+  useEffect(() => {
+    if (currentUser && !NAV_BY_ROLE[currentUser.role]) logout();
+  }, [currentUser, logout]);
 
   // Update the document title from the active section and role.
   useEffect(() => {
+    if (!currentUser) {
+      document.title = 'Sign in | Factory Lock';
+      return;
+    }
     let titlePrefix = 'Maintenance Control';
     if (activeTab === 'WORKFLOW') {
       titlePrefix = `${currentUser.role.charAt(0) + currentUser.role.slice(1).toLowerCase()} - Breakdown & Lock`;
     } else if (activeTab === 'HEALTH') {
       titlePrefix = 'Machine Health';
+    } else if (activeTab === 'HISTORY') {
+      titlePrefix = 'Machine History';
     } else if (activeTab === 'AUDIT') {
       titlePrefix = 'Audit Log';
     } else if (activeTab === 'PRIVACY') {
@@ -35,14 +103,30 @@ function MainLayout() {
 
   // Guard against a role not being allowed to view the current tab.
   useEffect(() => {
+    if (!currentUser) return;
     const allowed = new Set([
-      ...(NAV_BY_ROLE[currentUser.role] || []).map(t => t.id),
+      ...(NAV_BY_ROLE[currentUser.role] || []).map((t) => t.id),
       'PRIVACY',
       'TERMS',
       'NOT_FOUND',
     ]);
     if (!allowed.has(activeTab)) setActiveTab('WORKFLOW');
-  }, [currentUser.role, activeTab]);
+  }, [currentUser, activeTab]);
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas text-ink">
+        <div className="panel px-6 py-4">
+          <span className="label">Factory Lock</span>
+          <p className="mt-1 text-sm text-muted">Restoring your session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <LoginView />;
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
@@ -63,11 +147,14 @@ function MainLayout() {
           <>
             {currentUser.role === 'OPERATOR' && <OperatorView />}
             {currentUser.role === 'TECHNICIAN' && <TechnicianView />}
-            {(currentUser.role === 'SUPERVISOR' || currentUser.role === 'ADMIN') && <SupervisorView />}
+            {currentUser.role === 'SUPERVISOR' && <SupervisorView />}
+            {currentUser.role === 'INSPECTOR' && <InspectorView />}
+            {currentUser.role === 'ADMIN' && <SupervisorView />}
           </>
         )}
 
         {activeTab === 'HEALTH' && <MachineHealthSummary />}
+        {activeTab === 'HISTORY' && <MachineHistoryView />}
         {activeTab === 'AUDIT' && <AuditLogView />}
         {activeTab === 'PRIVACY' && <PrivacyPolicyView />}
         {activeTab === 'TERMS' && <TermsView />}

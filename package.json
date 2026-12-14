@@ -9,7 +9,11 @@
     "dev:backend": "node backend/server.js",
     "dev:frontend": "npm run dev --prefix frontend",
     "build:frontend": "npm install --prefix frontend && npm run build --prefix frontend",
-    "install:all": "npm install && npm install --prefix frontend"
+    "install:all": "npm install && npm install --prefix frontend",
+    "db:init": "node backend/db/init.js",
+    "db:set-password": "node backend/db/set-password.js",
+    "test:cycle": "node backend/tests/fullCycleTest.js",
+    "test:audit": "node backend/tests/auditImmutabilityTest.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -18,6 +22,7 @@
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.4.1",
+    "pg": "^8.23.1",
     "serverless-http": "^4.0.0"
   },
   "devDependencies": {

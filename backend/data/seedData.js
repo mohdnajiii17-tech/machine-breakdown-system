@@ -1,9 +1,15 @@
+// Demo password for every seeded account: Demo@1234
+// Change with: npm run db:set-password -- <userId> <newPassword>
+export const DEMO_PASSWORD = 'Demo@1234';
+export const DEMO_PASSWORD_HASH = '$2a$10$TovqMScoJuJupzsKd7RDJuq8pbEBzi7Zf6pTmimSHJXgTn.EkhB8G';
+
 export const SEED_USERS = [
   {
     userId: 'USR-OP-01',
     name: 'Alex Rivera',
     email: 'alex.operator@factory.com',
     role: 'OPERATOR',
+    passwordHash: DEMO_PASSWORD_HASH,
     skills: [],
     isAvailable: true,
     activeWorkloadCount: 0,
@@ -14,6 +20,7 @@ export const SEED_USERS = [
     name: 'David Vance',
     email: 'david.vance@factory.com',
     role: 'TECHNICIAN',
+    passwordHash: DEMO_PASSWORD_HASH,
     skills: ['MECHANICAL', 'HYDRAULIC'],
     isAvailable: true,
     activeWorkloadCount: 0,
@@ -24,9 +31,10 @@ export const SEED_USERS = [
     name: 'Elena Rostova',
     email: 'elena.rostova@factory.com',
     role: 'TECHNICIAN',
+    passwordHash: DEMO_PASSWORD_HASH,
     skills: ['ELECTRICAL', 'PLC'],
     isAvailable: true,
-    activeWorkloadCount: 1,
+    activeWorkloadCount: 0,
     assignedMachines: ['ROBOT-01', 'CONVEYOR-04']
   },
   {
@@ -34,6 +42,18 @@ export const SEED_USERS = [
     name: 'Marcus Brody',
     email: 'marcus.supervisor@factory.com',
     role: 'SUPERVISOR',
+    passwordHash: DEMO_PASSWORD_HASH,
+    skills: ['EHS', 'INSPECTION', 'SAFETY'],
+    isAvailable: true,
+    activeWorkloadCount: 0,
+    assignedMachines: []
+  },
+  {
+    userId: 'USR-INS-01',
+    name: 'Priya Nair',
+    email: 'priya.inspector@factory.com',
+    role: 'INSPECTOR',
+    passwordHash: DEMO_PASSWORD_HASH,
     skills: ['EHS', 'INSPECTION', 'SAFETY'],
     isAvailable: true,
     activeWorkloadCount: 0,
@@ -44,6 +64,7 @@ export const SEED_USERS = [
     name: 'System Admin',
     email: 'admin@factory.com',
     role: 'ADMIN',
+    passwordHash: DEMO_PASSWORD_HASH,
     skills: ['ALL'],
     isAvailable: true,
     activeWorkloadCount: 0,

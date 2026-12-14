@@ -1,20 +1,19 @@
 import express from 'express';
-import { fallbackStore, isMongoActive } from '../config/db.js';
-import AuditLog from '../models/AuditLog.js';
 import { authenticateToken } from '../middleware/auth.js';
+import * as auditLogsRepo from '../repositories/auditLogsRepo.js';
 
 const router = express.Router();
 
-// Get audit logs
-router.get('/', authenticateToken, async (req, res) => {
+// Get audit logs (append-only). Optionally filter by machine.
+router.get('/', authenticateToken, async (req, res, next) => {
   try {
-    if (isMongoActive()) {
-      const logs = await AuditLog.find().sort({ timestamp: -1 }).limit(100).lean();
-      return res.json(logs);
-    }
-    return res.json(fallbackStore.auditLogs);
+    const limit = Math.min(Number(req.query.limit) || 100, 500);
+    const logs = req.query.machineId
+      ? await auditLogsRepo.listByMachine(req.query.machineId, limit)
+      : await auditLogsRepo.list(limit);
+    return res.json(logs);
   } catch (err) {
-    return res.json(fallbackStore.auditLogs);
+    next(err);
   }
 });
 

@@ -8,8 +8,10 @@ import {
   AlertOctagon, AlertTriangle, ShieldCheck, Wrench, XCircle, Key, FileCheck, Sparkles
 } from 'lucide-react';
 
-export default function SupervisorExceptionDashboard() {
+export default function SupervisorExceptionDashboard({ mode = 'ALL' }) {
   const { breakdowns, machines, jobCards, refreshData } = useAuth();
+  const canAssign = mode !== 'INSPECTION';
+  const canInspect = mode !== 'DISPATCH';
   const [selectedBreakdownForAssign, setSelectedBreakdownForAssign] = useState(null);
   const [recommendedTechs, setRecommendedTechs] = useState([]);
   const [selectedTechId, setSelectedTechId] = useState('');
@@ -127,11 +129,13 @@ export default function SupervisorExceptionDashboard() {
   };
 
   const overview = [
-    { label: 'Unassigned tickets', value: unassignedBreakdowns.length, sub: 'Require dispatch', tone: 'text-repair', icon: AlertOctagon },
-    { label: 'Pending release', value: pendingInspections.length, sub: 'Require inspection', tone: 'text-inspect', icon: ShieldCheck },
+    canAssign && { label: 'Unassigned tickets', value: unassignedBreakdowns.length, sub: 'Require dispatch', tone: 'text-repair', icon: AlertOctagon },
+    canInspect && { label: 'Pending release', value: pendingInspections.length, sub: 'Require inspection', tone: 'text-inspect', icon: ShieldCheck },
     { label: 'Repeated failures', value: repeatedFailureTickets.length, sub: '3+ incidents / 90 days', tone: 'text-locked', icon: AlertTriangle },
     { label: 'Missing part delays', value: missingPartJobs.length, sub: 'Flagged by techs', tone: 'text-repair', icon: Wrench },
-  ];
+  ].filter(Boolean);
+
+  const inspectionMachine = machines.find((m) => m.machineId === inspectionJobCard?.machineId);
 
   return (
     <div className="space-y-4">
@@ -159,7 +163,7 @@ export default function SupervisorExceptionDashboard() {
       )}
 
       {/* Pending pre-restart safety inspections */}
-      {pendingInspections.length > 0 && (
+      {canInspect && pendingInspections.length > 0 && (
         <div className="panel">
           <div className="panel-h">
             <h2 className="panel-title">Pending pre-restart safety inspections</h2>
@@ -204,6 +208,7 @@ export default function SupervisorExceptionDashboard() {
       )}
 
       {/* Unassigned breakdown tickets */}
+      {canAssign && (
       <div className="panel">
         <div className="panel-h">
           <h2 className="panel-title flex items-center gap-2">
@@ -257,6 +262,7 @@ export default function SupervisorExceptionDashboard() {
           </div>
         )}
       </div>
+      )}
 
       {/* Technician assignment modal */}
       {selectedBreakdownForAssign && (
@@ -352,7 +358,7 @@ export default function SupervisorExceptionDashboard() {
             </div>
 
             <div className="flex-1 space-y-3 overflow-y-auto p-3">
-              <SoftwareLotoBanner isLocked={true} lockId={inspectionJobCard.activeLockId || 'LOTO-KEY-ACTIVE'} />
+              <SoftwareLotoBanner isLocked={true} lockId={inspectionMachine?.activeLockId || 'LOTO-KEY-ACTIVE'} />
 
               <div className="flex items-center justify-between">
                 <span className="label">Pre-restart EHS verification</span>
@@ -388,7 +394,7 @@ export default function SupervisorExceptionDashboard() {
 
               <div className="space-y-3 pt-1">
                 <div>
-                  <label htmlFor="sup-inspection-notes" className="label mb-1">Supervisor inspection notes</label>
+                  <label htmlFor="sup-inspection-notes" className="label mb-1">Inspector inspection notes</label>
                   <input
                     id="sup-inspection-notes"
                     type="text"
@@ -402,12 +408,12 @@ export default function SupervisorExceptionDashboard() {
                 <div>
                   <label htmlFor="sup-pin" className="label mb-1 flex items-center gap-1.5">
                     <Key className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-                    Supervisor authorisation PIN
+                    Inspector authorisation PIN
                   </label>
                   <input
                     id="sup-pin"
                     type="password"
-                    placeholder="Enter 4-digit EHS PIN"
+                    placeholder="Enter inspection PIN"
                     value={supervisorPin}
                     onChange={(e) => setSupervisorPin(e.target.value)}
                     className="field data tracking-widest"

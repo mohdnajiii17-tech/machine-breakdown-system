@@ -2,27 +2,35 @@
 const API_BASE = '/api';
 
 export async function fetchApi(endpoint, options = {}) {
+  const token = localStorage.getItem('auth_token');
   const activeUserJson = localStorage.getItem('demo_user');
   const activeUser = activeUserJson ? JSON.parse(activeUserJson) : null;
 
   const headers = {
     'Content-Type': 'application/json',
-    ...(activeUser ? { 
-      'x-demo-user-id': activeUser.userId,
-      'x-demo-role': activeUser.role 
-    } : {}),
-    ...options.headers
+    ...(token
+      ? { Authorization: `Bearer ${token}` }
+      : activeUser
+        ? {
+            'x-demo-user-id': activeUser.userId,
+            'x-demo-role': activeUser.role,
+          }
+        : {}),
+    ...options.headers,
   };
 
   try {
     const res = await fetch(`${API_BASE}${endpoint}`, {
       ...options,
-      headers
+      headers,
     });
 
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({ message: res.statusText }));
-      throw new Error(errBody.message || `API Error (${res.status})`);
+      const error = new Error(errBody.message || `API Error (${res.status})`);
+      error.status = res.status;
+      error.code = errBody.error;
+      throw error;
     }
 
     return await res.json();

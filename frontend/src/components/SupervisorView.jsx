@@ -7,7 +7,8 @@ import { useAuth } from '../context/AuthContext';
 import { RefreshCw } from 'lucide-react';
 
 export default function SupervisorView() {
-  const { machines, breakdowns, refreshData } = useAuth();
+  const { machines, breakdowns, refreshData, currentUser } = useAuth();
+  const dashboardMode = currentUser.role === 'ADMIN' ? 'ALL' : 'DISPATCH';
 
   return (
     <div className="space-y-4">
@@ -18,7 +19,8 @@ export default function SupervisorView() {
             Dispatch &amp; safety clearance
           </h1>
           <p className="mt-1 max-w-xl text-xs text-muted">
-            Assign technicians, review flagged delays, and complete pre-restart safety inspections.
+            Assign technicians and review flagged delays. Pre-restart safety inspections are
+            completed by the EHS inspector.
           </p>
         </div>
 
@@ -30,7 +32,7 @@ export default function SupervisorView() {
 
       <StatusStrip />
 
-      <SupervisorExceptionDashboard />
+      <SupervisorExceptionDashboard mode={dashboardMode} />
 
       {/* Dense machine table + live activity feed */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">

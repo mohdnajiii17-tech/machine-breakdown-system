@@ -1,30 +1,56 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Activity, Clock, AlertOctagon, Sun, Moon, Cpu } from 'lucide-react';
+import NotificationBell from './NotificationBell';
+import { Activity, Clock, AlertOctagon, Sun, Moon, Cpu, LogOut } from 'lucide-react';
 
 // Role-based navigation. Each role only sees the sections it needs.
 export const NAV_BY_ROLE = {
-  OPERATOR: [{ id: 'WORKFLOW', label: 'Report breakdown' }],
+  OPERATOR: [
+    { id: 'WORKFLOW', label: 'Report breakdown' },
+    { id: 'HISTORY', label: 'History' },
+  ],
   TECHNICIAN: [
     { id: 'WORKFLOW', label: 'Work orders' },
     { id: 'HEALTH', label: 'Machine health' },
+    { id: 'HISTORY', label: 'History' },
   ],
   SUPERVISOR: [
     { id: 'WORKFLOW', label: 'Dispatch' },
     { id: 'HEALTH', label: 'Machine health' },
+    { id: 'HISTORY', label: 'History' },
+    { id: 'AUDIT', label: 'Audit log' },
+  ],
+  INSPECTOR: [
+    { id: 'WORKFLOW', label: 'Inspections' },
+    { id: 'HEALTH', label: 'Machine health' },
+    { id: 'HISTORY', label: 'History' },
     { id: 'AUDIT', label: 'Audit log' },
   ],
   ADMIN: [
     { id: 'WORKFLOW', label: 'Dispatch' },
     { id: 'HEALTH', label: 'Machine health' },
+    { id: 'HISTORY', label: 'History' },
     { id: 'AUDIT', label: 'Audit log' },
   ],
 };
 
-const ROLE_ABBR = { OPERATOR: 'OP', TECHNICIAN: 'TECH', SUPERVISOR: 'SUP', ADMIN: 'ADMIN' };
+const ROLE_ABBR = {
+  OPERATOR: 'OP',
+  TECHNICIAN: 'TECH',
+  SUPERVISOR: 'SUP',
+  INSPECTOR: 'INS',
+  ADMIN: 'ADMIN',
+};
 
 export default function Navbar({ activeTab, setActiveTab }) {
-  const { currentUser, switchRole, DEFAULT_DEMO_USERS, breakdowns } = useAuth();
+  const {
+    currentUser,
+    switchRole,
+    DEFAULT_DEMO_USERS,
+    breakdowns,
+    demoMode,
+    logout,
+  } = useAuth();
   const [time, setTime] = useState(new Date());
   const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
 
@@ -38,12 +64,12 @@ export default function Navbar({ activeTab, setActiveTab }) {
     localStorage.setItem('theme', theme);
   }, [theme]);
 
-  const activeLocksCount = breakdowns.filter(b => b.status === 'LOCKED' || b.status === 'IN_PROGRESS').length;
+  const activeLocksCount = breakdowns.filter((b) => b.status !== 'CLOSED').length;
   const tabs = NAV_BY_ROLE[currentUser.role] || NAV_BY_ROLE.OPERATOR;
 
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-surface">
-      {/* Telemetry strip: system id, clock, theme, role switcher, role badge */}
+      {/* Telemetry strip: system id, clock, theme, notifications, auth controls */}
       <div className="border-b border-line bg-inset">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-3 py-1.5">
           <div className="flex items-center gap-3 text-[11px]">
@@ -61,32 +87,51 @@ export default function Navbar({ activeTab, setActiveTab }) {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               className="btn h-7 px-2"
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title="Toggle theme"
             >
-              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" aria-hidden="true" /> : <Moon className="h-3.5 w-3.5" aria-hidden="true" />}
+              {theme === 'dark' ? (
+                <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </button>
 
-            <div className="flex items-stretch border border-line bg-panel" role="group" aria-label="Demo role switcher">
-              {DEFAULT_DEMO_USERS.map(user => {
-                const isActive = currentUser.userId === user.userId;
-                return (
-                  <button
-                    key={user.userId}
-                    onClick={() => switchRole(user)}
-                    title={user.role}
-                    aria-pressed={isActive}
-                    className={`h-7 px-2 font-mono text-[10px] font-semibold uppercase tracking-wide transition-colors ${
-                      isActive ? 'bg-accent text-accent-ink' : 'text-muted hover:bg-surface hover:text-ink'
-                    }`}
-                  >
-                    {ROLE_ABBR[user.role] || user.role}
-                  </button>
-                );
-              })}
-            </div>
+            <NotificationBell />
+
+            {demoMode && (
+              <div className="flex items-stretch border border-line bg-panel" role="group" aria-label="Demo role switcher">
+                {DEFAULT_DEMO_USERS.map((user) => {
+                  const isActive = currentUser.userId === user.userId;
+                  return (
+                    <button
+                      key={user.userId}
+                      onClick={() => switchRole(user)}
+                      title={user.role}
+                      aria-pressed={isActive}
+                      className={`h-7 px-2 font-mono text-[10px] font-semibold uppercase tracking-wide transition-colors ${
+                        isActive ? 'bg-accent text-accent-ink' : 'text-muted hover:bg-surface hover:text-ink'
+                      }`}
+                    >
+                      {ROLE_ABBR[user.role] || user.role}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={logout}
+              className="btn h-7 px-2"
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
 
             <span className="chip h-7" title={`Signed in as ${currentUser.role}`}>
               <span className="swatch bg-accent" aria-hidden="true" />
@@ -107,7 +152,8 @@ export default function Navbar({ activeTab, setActiveTab }) {
               Factory Lock
             </p>
             <p className="meta mt-1 truncate">
-              {currentUser.name} <span className="text-line">/</span> {currentUser.badge || currentUser.role}
+              {currentUser.name} <span className="text-line">/</span>{' '}
+              {currentUser.badge || currentUser.role}
             </p>
           </div>
         </div>
@@ -121,7 +167,7 @@ export default function Navbar({ activeTab, setActiveTab }) {
           )}
 
           <nav className="flex items-stretch overflow-x-auto border border-line bg-inset" aria-label="Primary">
-            {tabs.map(tab => {
+            {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
                 <button
