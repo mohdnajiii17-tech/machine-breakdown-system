@@ -2,13 +2,11 @@ import React, { useState } from 'react';
 import { useAuth, DEMO_PASSWORD } from '../context/AuthContext';
 import {
   AlertOctagon,
-  Building2,
   Cpu,
   GraduationCap,
   KeyRound,
   LogIn,
   Mail,
-  MapPin,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -245,6 +243,26 @@ export default function LoginView() {
           </div>
 
           <div className="space-y-4 p-4 sm:p-5">
+            <div className="border-b border-line pb-4">
+              <div className="flex items-start gap-3 sm:gap-4">
+                <img
+                  src="/assets/gndec-logo.png"
+                  alt="Guru Nanak Dev Engineering College logo"
+                  width="64"
+                  height="64"
+                  className="h-16 w-16 shrink-0 rounded-xl border border-line bg-inset object-contain"
+                />
+                <div className="min-w-0">
+                  <p className="text-xl font-bold leading-snug text-ink">
+                    Guru Nanak Dev Engineering College, Bidar
+                  </p>
+                  <p className="mt-1 text-[15px] leading-snug text-muted">
+                    Department of Computer Science and Engineering
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div>
               <p className="label mb-2 flex items-center gap-1.5">
                 <Users className="h-4 w-4 text-muted" aria-hidden="true" />
@@ -263,21 +281,11 @@ export default function LoginView() {
               </ul>
             </div>
 
-            <div className="grid grid-cols-1 gap-1 border-t border-line pt-3 sm:grid-cols-2">
+            <div className="border-t border-line pt-3">
               <AboutRow
                 icon={<GraduationCap className="h-4 w-4" aria-hidden="true" />}
                 label="Guide"
-                value="Manikrao Mulge"
-              />
-              <AboutRow
-                icon={<Building2 className="h-4 w-4" aria-hidden="true" />}
-                label="Department"
-                value="Computer Science and Engineering"
-              />
-              <AboutRow
-                icon={<MapPin className="h-4 w-4" aria-hidden="true" />}
-                label="College"
-                value="Guru Nanak Dev Engineering College, Bidar"
+                value="Prof. Manikrao Mulge"
               />
             </div>
           </div>
