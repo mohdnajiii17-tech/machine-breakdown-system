@@ -98,6 +98,64 @@ export default function LoginView() {
           </div>
         </div>
 
+        {/* About us */}
+        <section className="panel" aria-labelledby="about-heading">
+          <div className="panel-h">
+            <h2 id="about-heading" className="panel-title">
+              About us
+            </h2>
+            <span className="meta">Machine Breakdown &amp; Maintenance System</span>
+          </div>
+
+          <div className="space-y-4 p-4 sm:p-5">
+            <div className="border-b border-line pb-4">
+              <div className="flex items-start gap-3 sm:gap-4">
+                <img
+                  src="/assets/gndec-logo.png"
+                  alt="Guru Nanak Dev Engineering College logo"
+                  width="64"
+                  height="64"
+                  className="h-16 w-16 shrink-0 rounded-xl border border-line bg-inset object-contain"
+                />
+                <div className="min-w-0">
+                  <p className="text-xl font-bold leading-snug text-ink">
+                    Guru Nanak Dev Engineering College, Bidar
+                  </p>
+                  <p className="mt-1 text-[15px] leading-snug text-muted">
+                    Department of Computer Science and Engineering
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <p className="label mb-2 flex items-center gap-1.5">
+                <Users className="h-4 w-4 text-muted" aria-hidden="true" />
+                Team members
+              </p>
+              <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                {TEAM_MEMBERS.map((member) => (
+                  <li
+                    key={member.usn}
+                    className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border border-line bg-inset px-2.5 py-2"
+                  >
+                    <span className="text-xs font-semibold text-ink">{member.name}</span>
+                    <span className="data text-[11px] text-muted">{member.usn}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="border-t border-line pt-3">
+              <AboutRow
+                icon={<GraduationCap className="h-4 w-4" aria-hidden="true" />}
+                label="Guide"
+                value="Prof. Manikrao Mulge"
+              />
+            </div>
+          </div>
+        </section>
+
         {/* Login */}
         <section className="panel" aria-labelledby="login-heading">
           <div className="panel-h">
@@ -229,64 +287,6 @@ export default function LoginView() {
                   </button>
                 ))}
               </div>
-            </div>
-          </div>
-        </section>
-
-        {/* About us */}
-        <section className="panel" aria-labelledby="about-heading">
-          <div className="panel-h">
-            <h2 id="about-heading" className="panel-title">
-              About us
-            </h2>
-            <span className="meta">Machine Breakdown &amp; Maintenance System</span>
-          </div>
-
-          <div className="space-y-4 p-4 sm:p-5">
-            <div className="border-b border-line pb-4">
-              <div className="flex items-start gap-3 sm:gap-4">
-                <img
-                  src="/assets/gndec-logo.png"
-                  alt="Guru Nanak Dev Engineering College logo"
-                  width="64"
-                  height="64"
-                  className="h-16 w-16 shrink-0 rounded-xl border border-line bg-inset object-contain"
-                />
-                <div className="min-w-0">
-                  <p className="text-xl font-bold leading-snug text-ink">
-                    Guru Nanak Dev Engineering College, Bidar
-                  </p>
-                  <p className="mt-1 text-[15px] leading-snug text-muted">
-                    Department of Computer Science and Engineering
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <p className="label mb-2 flex items-center gap-1.5">
-                <Users className="h-4 w-4 text-muted" aria-hidden="true" />
-                Team members
-              </p>
-              <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                {TEAM_MEMBERS.map((member) => (
-                  <li
-                    key={member.usn}
-                    className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border border-line bg-inset px-2.5 py-2"
-                  >
-                    <span className="text-xs font-semibold text-ink">{member.name}</span>
-                    <span className="data text-[11px] text-muted">{member.usn}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="border-t border-line pt-3">
-              <AboutRow
-                icon={<GraduationCap className="h-4 w-4" aria-hidden="true" />}
-                label="Guide"
-                value="Prof. Manikrao Mulge"
-              />
             </div>
           </div>
         </section>
